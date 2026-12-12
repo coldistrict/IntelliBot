@@ -46,7 +46,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title=settings.app_name,
     version="0.1.0",
-    description="Shadow-mode research copilot backend scaffold",
+    description="Market discovery, research reports and forecast evaluation for Polymarket Copilot.",
     lifespan=lifespan,
 )
 

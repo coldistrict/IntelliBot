@@ -195,6 +195,21 @@ def mark_stage_failed(
     return _set_stage_status(request, stage_key, "failed", note=note, now=now)
 
 
+def public_failure_note(note: str | None) -> str | None:
+    """Old requests may contain a raw exception, including SQL parameters."""
+    if note is None:
+        return None
+    lowered = note.lower()
+    if "undefinedcolumn" in lowered or "no such column" in lowered:
+        return "A database column was missing when this analysis ran. Check migrations before retrying."
+    if any(marker in lowered for marker in (
+        "psycopg", "sqlalchemy", "[sql:", "[parameters:", "traceback", "api_key",
+        "bearer ", "authorization", "https://", "http://", "sk-", "tvly-", "xai-",
+    )):
+        return "An internal error stopped the analysis. Check the backend and provider settings."
+    return note
+
+
 def build_progress_snapshot(request: AnalysisRequest) -> dict[str, Any]:
     payload = ensure_progress_payload(request)
     stages = []
@@ -207,12 +222,17 @@ def build_progress_snapshot(request: AnalysisRequest) -> dict[str, Any]:
                 "description": item["description"],
                 "optional": item["optional"],
                 "status": stage_state["status"],
-                "note": stage_state["note"],
+                "note": public_failure_note(stage_state["note"]) if stage_state["status"] == "failed" else stage_state["note"],
                 "started_at": stage_state["started_at"],
                 "completed_at": stage_state["completed_at"],
             }
         )
 
+    completed_count = sum(
+        1
+        for key in WORK_STAGE_KEYS
+        if payload["stages"][key]["status"] in {"complete", "skipped"}
+    )
     current_stage: str | None
     current_label: str | None
     current_note: str | None
@@ -231,22 +251,14 @@ def build_progress_snapshot(request: AnalysisRequest) -> dict[str, Any]:
         else:
             current_label = None
             current_note = request.error_message
-        completed_count = sum(
-            1
-            for key in WORK_STAGE_KEYS
-            if payload["stages"][key]["status"] in {"complete", "skipped"}
-        )
         percent_complete = (
             100
             if request.status.value == "complete"
             else int(round((completed_count / len(WORK_STAGE_KEYS)) * 100))
         )
 
-    completed_count = sum(
-        1
-        for key in WORK_STAGE_KEYS
-        if payload["stages"][key]["status"] in {"complete", "skipped"}
-    )
+    if request.status.value == "failed":
+        current_note = public_failure_note(request.error_message or current_note)
     return {
         "current_stage": current_stage,
         "current_label": current_label,

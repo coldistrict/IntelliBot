@@ -1,4 +1,3 @@
-import React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -12,18 +11,6 @@ import {
 } from "@/lib/api";
 
 const push = vi.fn();
-
-vi.mock("next/link", () => ({
-  default: ({
-    children,
-    href,
-    ...props
-  }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { children: React.ReactNode; href: string }) => (
-    <a href={href} {...props}>
-      {children}
-    </a>
-  ),
-}));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
@@ -55,7 +42,7 @@ const market = {
   liquidity: 25000,
   volume_24h: 5000,
   spread: 0.02,
-  expiry_at: "2026-06-30T00:00:00Z",
+  expiry_at: "2099-06-30T00:00:00Z",
   status: "active",
   category: "Economics",
   event_title: "Fed decision in June",
@@ -141,7 +128,7 @@ describe("MarketBrowserClient", () => {
     await waitFor(() => {
       expect(fetchPublicMarkets).toHaveBeenLastCalledWith({
         q: "bitcoin",
-        view: "popular",
+        view: "trending",
         limit: 70,
       });
     });
@@ -184,6 +171,9 @@ describe("MarketBrowserClient", () => {
 
     render(<MarketBrowserClient />);
 
+    await screen.findByText(market.title);
+    fireEvent.click(screen.getByRole("button", { name: "Higher-chance only" }));
+    fireEvent.click(screen.getByText("Return settings"));
     const chanceCard = await screen.findByRole("region", { name: "Higher-chance return check" });
     expect(within(chanceCard).getByText("NO · 85.8% implied")).toBeInTheDocument();
     expect(within(chanceCard).getByText("$15.28")).toBeInTheDocument();
@@ -260,10 +250,22 @@ describe("MarketBrowserClient", () => {
     expect(screen.queryByText("Markets cannot be loaded")).not.toBeInTheDocument();
   });
 
+  it("saves only identifiers and display information and can remove saved markets", async () => {
+    localStorage.clear();
+    const first = render(<MarketBrowserClient />);
+    fireEvent.click(await screen.findByRole("button", { name: "Save market" }));
+    first.unmount();
+    render(<MarketBrowserClient initialView="saved" />);
+    expect(await screen.findByText(market.title)).toBeInTheDocument();
+    expect(localStorage.getItem("copilot.saved-markets.v1")).not.toContain("yes_bid");
+    fireEvent.click(screen.getByRole("button", { name: "Remove from saved markets" }));
+    expect(screen.getByText("No saved markets")).toBeInTheDocument();
+  });
+
   it("loads more markets with the next offset and appends results", async () => {
     const secondMarket = { ...market, polymarket_id: "btc-100k", title: "Bitcoin above 100k?" };
     vi.mocked(fetchPublicMarkets)
-      .mockResolvedValueOnce({ items: [market], total: 2, has_more: true })
+      .mockResolvedValueOnce({ items: [market], total: 2, has_more: true, next_offset: 3 })
       .mockResolvedValueOnce({ items: [secondMarket], total: 2, has_more: false });
 
     render(<MarketBrowserClient />);
@@ -275,9 +277,9 @@ describe("MarketBrowserClient", () => {
     await waitFor(() => {
       expect(fetchPublicMarkets).toHaveBeenLastCalledWith({
         q: undefined,
-        view: "popular",
+        view: "trending",
         limit: 70,
-        offset: 1,
+        offset: 3,
       });
     });
     expect(await screen.findByText("Bitcoin above 100k?")).toBeInTheDocument();
@@ -361,7 +363,7 @@ describe("MarketDetailClient", () => {
 
     expect(await screen.findByText("Description-only resolution text.")).toBeInTheDocument();
     expect(screen.getAllByText("Description-only resolution text.")).toHaveLength(1);
-    expect(screen.getByText("Resolution details are shown in the rules panel.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Resolution rules" })).toBeInTheDocument();
   });
 
   it("shows higher-chance return and research edge separately on market detail", async () => {
@@ -439,6 +441,13 @@ describe("MarketDetailClient", () => {
     });
     const priorLink = screen.getByText("complete").closest("a");
     expect(priorLink).toHaveAttribute("href", "/analyses/42");
+  });
+
+  it("disables analysis and return checks for a saved snapshot", async () => {
+    vi.mocked(fetchPublicMarket).mockResolvedValue({ ...market, status: "cached", cached_at: "2026-06-10T04:59:04Z" });
+    render(<MarketDetailClient polymarketId={market.polymarket_id} />);
+    expect(await screen.findByRole("button", { name: "Live prices unavailable" })).toBeDisabled();
+    expect(screen.queryByRole("region", { name: "Higher-chance return check" })).not.toBeInTheDocument();
   });
 
   it("omits the prior-analysis section when the market has never been analyzed", async () => {

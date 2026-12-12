@@ -1,100 +1,54 @@
-# Polymarket Copilot v1
+# Polymarket Copilot
 
-Shadow-mode research copilot for Polymarket markets.
+A local research workspace for Yes/No markets and custom claims. Compare a forecast with the price available at the time, inspect its evidence, and track how forecasts turn out. All positions and returns are simulated. The app has no order placement or wallet connection.
 
-## What This Repo Includes
+## Run locally
 
-- `frontend`: Next.js App Router UI with Manual Analysis, History, Settings, and analysis detail pages
-- `backend`: FastAPI backend with DB-backed manual-analysis workflow, provider status, and market endpoints
-- `docs`: initial product and source-policy docs
-- `docker-compose.yml`: local Postgres for development
-- root `.env` flow: one gitignored env file shared by frontend scripts and backend settings
+Use Node.js 22, pnpm 10.33, uv with Python 3.12, and Docker Compose. See [prerequisites and optional providers](docs/PREREQUISITES.md).
 
-## Prerequisites
+Run these commands from the repository root. The first line keeps an existing `.env` intact.
 
-- Node.js 22+
-- `pnpm` via Corepack
-- `uv` with Python 3.12 installed
-- Docker Desktop running
-- API keys for OpenAI, xAI, and Tavily
-
-## Quick Start
-
-1. Copy `.env.example` to `.env`.
-2. Fill in `OPENAI_API_KEY`, `XAI_API_KEY`, and `TAVILY_API_KEY`.
-3. Install dependencies:
-
-```bash
-pnpm install
-cd backend && uv sync
-cd ..
-```
-
-4. Start Postgres and apply migrations:
-
-```bash
-docker compose up -d postgres
+```sh
+test -f .env || cp .env.example .env
+pnpm install --frozen-lockfile
+uv sync --project backend
+docker compose up -d --wait postgres
 pnpm --filter backend db:upgrade
-```
-
-5. Start the apps:
-
-```bash
 pnpm dev
 ```
 
-The frontend runs on `http://localhost:3000` and the backend runs on `http://localhost:8000`.
+Open [the research desk](http://localhost:3000). The [FastAPI docs](http://localhost:8000/docs) describe the local API. Keep the app on loopback. The API has no sign-in and can start billable work with configured credentials.
 
-## Current Milestone Status
+PostgreSQL stores reports, journals and outcomes in the Compose volume `postgres-data`. Stop the servers with Ctrl+C and the database with `docker compose stop postgres`. Keep the volume to retain your research.
 
-- Milestone 1 foundation is in place: monorepo scaffold, Docker Postgres, DB schema, Alembic, provider status, and docs.
-- Milestone 2 now has a first real end-to-end manual-analysis flow:
-  - manual submissions queue and process in the background
-  - rule parses, sources, fact claims, factors, runs, recommendations, and snapshots are persisted
-  - the frontend polls analysis detail until the run completes
-  - Manual Mode can optionally run a live X intelligence lane through xAI, with:
-    - a trusted-account timeline that includes trust and relevance justification
-    - a broader X consensus summary that feeds confidence and priced-in risk, not a hidden social-only probability
-- The calibration loop now closes the shadow-mode promise:
-  - market-linked analyses are tracked until the market resolves on Polymarket
-  - "Check for resolutions" on the Scoreboard page polls the free Gamma API and records final outcomes
-  - resolved runs are scored against reality: Brier vs the market prior, direction hit rate,
-    calibration buckets, and a virtual $100-per-lean P&L, sliced by template and confidence
-- Auto Mode and deeper provider-backed retrieval still need the next implementation passes.
+## Using the app
 
-## Useful Commands
+- **Overview** shows a live selection of markets and recent analyses. Press `/` to search. Select a trending market to change the chart. Use the arrow keys, Home or End to inspect historical prices.
+- **Markets** supports search, sorting, price filters and saved markets. Bookmarks stay in this browser. Opening a bookmark loads fresh prices. The public feeds use Polymarket Gamma and the [Data API for price history](https://docs.polymarket.com/api-reference/markets/get-a-tokens-price-history).
+- **New analysis** accepts a claim, a market URL or a numeric market ID. Preview possible matches or turn linking off to keep a claim separate. For events with multiple outcomes, select an individual market. Running or rerunning research can send the question to configured providers and incur charges.
+- **History** searches saved analyses and filters by status and template. Each attempt has its own evidence, calculation details and journal. Runs without usable external sources are marked invalid and excluded from scoring.
+- **Scoreboard** compares eligible published forecasts with resolved outcomes, including the market baseline and a simulated $100 per lean. Resolutions are checked on startup and hourly by default. Use **Check for resolutions** for a manual refresh. Set `OUTCOME_REFRESH_ENABLED=false` to disable automatic checks.
+- **Settings** checks model access and Tavily usage metadata on demand. The check makes no model generation or paid search request. A successful response does not establish available funds, remaining quota or successful inference.
 
-```bash
-pnpm dev
-pnpm build
-pnpm typecheck
-pnpm --filter frontend test
-pnpm --filter backend db:upgrade
+## Configuration and cost estimates
+
+Keep secrets in the gitignored root `.env`. Restart the backend after provider changes. Restart the frontend after changing the public API URL, and rebuild it when using a production build. Use the same host and port in `FRONTEND_URL` as in the browser.
+
+The estimate uses recorded model usage. For OpenAI the default rates follow [GPT-5.4 mini standard pricing](https://developers.openai.com/api/docs/models/gpt-5.4-mini). If you switch models, set the three OpenAI per-million rates in your local `.env` using the names from `.env.example`. For xAI the app prefers [the cost returned by the provider](https://docs.grok.com/developers/cost-tracking) and falls back to [Grok 4.3 token rates](https://docs.grok.com/developers/pricing). Local cache hits add no model charges. Separate search costs and calls without usage data can be missing. The per-run budget checks recorded usage before the next model call, so a final call can exceed it.
+
+The former `POST /api/analyses/auto-scan/run` endpoint is retired and returns HTTP 410. Its placeholder did not scan markets. To automate real research, select a market from `GET /api/markets/discover` and submit its ID to `POST /api/analyses/manual`.
+
+## Development checks
+
+```sh
+pnpm --filter backend typecheck
 pnpm --filter backend test
-pnpm --filter frontend dev
-pnpm --filter backend dev
-docker compose up -d postgres
-docker compose down
+pnpm --filter frontend lint
+pnpm --filter frontend typecheck
+pnpm --filter frontend test
+pnpm --filter frontend build
 ```
 
-## Environment Strategy
+After changing API schemas, run `pnpm --filter frontend generate:api-types` and include the generated types in the change. The frontend tests compare the checked-in types with FastAPI's exported schema.
 
-- Root `.env` is the single source of truth for local development.
-- The backend API is unauthenticated and binds to `127.0.0.1` by default; set `APP_HOST=0.0.0.0`
-  (and pass `--host` to uvicorn) only if you deliberately want it reachable from your network.
-- Frontend scripts load it with `dotenv-cli`.
-- Backend settings load it with `pydantic-settings`.
-- `.env` is gitignored; only `.env.example` should be committed.
-- Model/base URL settings are env-configurable so you can swap providers or models without code edits.
-
-### Optional billing dashboard
-
-The Settings page can also monitor provider spending. Billing credentials are separate from the
-inference keys and are read only by the backend:
-
-- `OPENAI_ADMIN_API_KEY` enables current-month organization costs.
-- `OPENAI_MONTHLY_BUDGET_USD` turns those costs into a clearly labeled remaining-budget estimate.
-- `XAI_MANAGEMENT_API_KEY` and `XAI_TEAM_ID` enable the exact xAI prepaid-credit balance.
-
-Restart the backend after changing these values. The UI caches billing results for five minutes and
-also provides a manual refresh control.
+For a local production preview, stop the dev servers and build the frontend. Run the [backend](backend/README.md) in one terminal and `pnpm --filter frontend start` in another.

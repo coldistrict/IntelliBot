@@ -100,7 +100,7 @@ def sigmoid(value: float) -> float:
 
 
 def logit(probability: float | None) -> float:
-    safe_probability = min(max(probability or 0.5, 1e-6), 1 - 1e-6)
+    safe_probability = min(max(0.5 if probability is None else probability, 1e-6), 1 - 1e-6)
     return math.log(safe_probability / (1 - safe_probability))
 
 

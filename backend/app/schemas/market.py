@@ -65,6 +65,9 @@ class PublicMarketResponse(BaseModel):
     image: str | None = None
     featured: bool = False
     is_new: bool = False
+    yes_token_id: str | None = None
+    change_24h: float | None = None
+    cached_at: datetime | None = None
     research_edge_signal: ResearchEdgeSignalResponse
 
 
@@ -72,6 +75,12 @@ class PublicMarketListResponse(BaseModel):
     items: list[PublicMarketResponse]
     total: int
     has_more: bool = False
+    next_offset: int | None = None
+
+
+class MarketPricePointResponse(BaseModel):
+    observed_at: datetime
+    price: float
 
 
 class MarketLinkCandidate(BaseModel):

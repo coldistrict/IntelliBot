@@ -1,7 +1,7 @@
 import { ScoreboardClient } from "@/components/calibration/scoreboard-client";
 
 export const metadata = {
-  title: "Scoreboard | Polymarket Copilot",
+  title: "Scoreboard",
 };
 
 export default function ScoreboardPage() {

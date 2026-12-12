@@ -51,6 +51,7 @@ function candidateForSide(
     ask === null ||
     ask === undefined ||
     impliedProbability === null ||
+    !Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || bid > ask ||
     ask <= 0 ||
     ask >= 1
   ) {
@@ -65,7 +66,7 @@ function candidateForSide(
     executionPrice: ask,
     grossProfitIfCorrect,
     bufferedProfitIfCorrect,
-    spread: Math.max(ask - bid, 0),
+    spread: Number((ask - bid).toFixed(8)),
   };
 }
 
@@ -94,18 +95,19 @@ export function calculateHighChanceReturn(
     };
   }
 
+  const active = market.status === "active" && (!market.expiry_at || Date.parse(market.expiry_at) > Date.now());
   const qualifies =
-    market.status === "active" &&
+    active &&
     best.impliedProbability >= settings.minimumProbability &&
     best.bufferedProfitIfCorrect >= settings.minimumProfit &&
     best.spread !== null &&
     best.spread <= MAX_ACCEPTABLE_SPREAD;
 
   let reason: string;
-  if (market.status !== "active") {
+  if (!active) {
     reason = "The market is not active.";
   } else if (best.impliedProbability < settings.minimumProbability) {
-    reason = `No side reaches ${(settings.minimumProbability * 100).toFixed(0)}% market-implied probability.`;
+    reason = `No side reaches ${Number((settings.minimumProbability * 100).toFixed(1))}% market-implied probability.`;
   } else if (best.bufferedProfitIfCorrect < settings.minimumProfit) {
     reason = `The estimated profit does not reach $${settings.minimumProfit.toFixed(2)} after the 1% execution allowance.`;
   } else if (best.spread > MAX_ACCEPTABLE_SPREAD) {

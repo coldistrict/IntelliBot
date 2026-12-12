@@ -132,6 +132,7 @@ class StructuredChatClient:
             },
         }
         started_at = perf_counter()
+        response_payload = None
         try:
             response_payload = self._post_json("/chat/completions", payload)
             content = self._extract_content(response_payload)
@@ -147,6 +148,7 @@ class StructuredChatClient:
                     result_mode=ExecutionResultModeEnum.FAILED,
                     started_at=started_at,
                     error=exc,
+                    response_payload=response_payload,
                 )
             except Exception:
                 # Keep the original provider error as the stage outcome; a ledger

@@ -1,38 +1,24 @@
-import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DeskLaunchpad } from "@/components/home/desk-launchpad";
-import { AnalysisSummary, fetchAnalyses, fetchProviderStatus } from "@/lib/api";
-
-vi.mock("next/link", () => ({
-  default: ({
-    children,
-    href,
-    ...props
-  }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { children: React.ReactNode; href: string }) => (
-    <a href={href} {...props}>
-      {children}
-    </a>
-  ),
-}));
+import { AnalysisSummary, fetchAnalyses, fetchPublicMarkets, fetchPriceHistory, PublicMarket } from "@/lib/api";
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
   return {
     ...actual,
     fetchAnalyses: vi.fn(),
-    fetchProviderStatus: vi.fn(),
+    fetchPublicMarkets: vi.fn(),
+    fetchPriceHistory: vi.fn(),
   };
 });
 
-const providerStatus = {
-  openai_configured: true,
-  grok_configured: true,
-  search_configured: true,
-  fred_configured: false,
-  premium_session_available: false,
-};
+const markets: PublicMarket[] = ["Fed", "Bitcoin"].map((title, i) => ({
+  polymarket_id: String(i), title, yes_token_id: String(i + 10), yes_bid: 0.41, yes_ask: 0.43, spread: 0.02,
+  status: "active", featured: false, is_new: false,
+  research_edge_signal: { status: "analysis_needed", reason: "No analysis" },
+}));
 
 function summary(id: number, status: string, marketTitle: string | null): AnalysisSummary {
   return {
@@ -65,44 +51,50 @@ function summary(id: number, status: string, marketTitle: string | null): Analys
 describe("DeskLaunchpad", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(fetchPublicMarkets).mockResolvedValue({ items: markets, has_more: false, total: 2 });
+    vi.mocked(fetchPriceHistory).mockResolvedValue([
+      { observed_at: "2026-06-01T00:00:00Z", price: 0.4 },
+      { observed_at: "2026-06-08T00:00:00Z", price: 0.42 },
+    ]);
+    vi.mocked(fetchAnalyses).mockResolvedValue({ items: [summary(1, "complete", "Fed rate cut?")], total: 47 });
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
   });
 
-  it("shows true counts and readable market titles, not capped slices or raw IDs", async () => {
-    const finished = Array.from({ length: 7 }, (_, index) =>
-      summary(index + 1, "complete", index === 0 ? "Fed rate cut by June 2026 meeting?" : null),
-    );
-    vi.mocked(fetchAnalyses).mockResolvedValue({ items: finished, total: finished.length });
-    vi.mocked(fetchProviderStatus).mockResolvedValue(providerStatus);
-
+  it("loads market history, moves through real price points, and switches markets and ranges", async () => {
     render(<DeskLaunchpad />);
-
-    expect(await screen.findByText("Fed rate cut by June 2026 meeting?")).toBeInTheDocument();
-    expect(screen.getByText("7")).toBeInTheDocument();
+    const chart = await screen.findByRole("slider");
+    expect(chart).toHaveAttribute("aria-valuenow", "1");
+    fireEvent.keyDown(chart, { key: "ArrowLeft" });
+    expect(chart).toHaveAttribute("aria-valuenow", "0");
+    expect(chart.getAttribute("aria-valuetext")).toContain("40%");
+    expect(fetchPriceHistory).toHaveBeenCalledTimes(1);
+    expect(fetchPriceHistory).toHaveBeenCalledWith("10", "1w");
+    fireEvent.click(screen.getByRole("button", { name: "1M" }));
+    await waitFor(() => expect(fetchPriceHistory).toHaveBeenCalledWith("10", "1m"));
+    fireEvent.click(screen.getByRole("button", { name: /Bitcoin/ }));
+    await waitFor(() => expect(fetchPriceHistory).toHaveBeenCalledWith("11", "1m"));
+    expect(screen.getByRole("link", { name: "View market" })).toHaveAttribute("href", "/markets/1");
+    expect(screen.getByText("Fed rate cut?").closest("a")).toHaveAttribute("href", "/analyses/1");
     expect(screen.queryByText("900001")).not.toBeInTheDocument();
-    expect(screen.getByText("Completed or failed runs")).toBeInTheDocument();
   });
 
-  it("shows a retryable error state instead of healthy zeros when the backend is down", async () => {
-    vi.mocked(fetchAnalyses)
-      .mockRejectedValueOnce(new Error("Failed to fetch"))
-      .mockResolvedValueOnce({ items: [], total: 0 });
-    vi.mocked(fetchProviderStatus)
-      .mockRejectedValueOnce(new Error("Failed to fetch"))
-      .mockResolvedValueOnce(providerStatus);
-
+  it("keeps history readable when the market feed fails and supports retry", async () => {
+    vi.mocked(fetchPublicMarkets).mockRejectedValueOnce(new Error("Feed outage"));
     render(<DeskLaunchpad />);
+    expect(await screen.findByText("Market feed unavailable")).toBeInTheDocument();
+    expect(await screen.findByText("Fed rate cut?")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("slider")).toBeInTheDocument();
+    expect(screen.queryByText("Feed outage")).not.toBeInTheDocument();
+  });
 
-    expect(await screen.findByText("The desk cannot reach the backend")).toBeInTheDocument();
-    expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(3);
-    expect(screen.queryByText("No active analyses right now. Start one from Manual Analysis.")).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getAllByRole("button", { name: "Try again" })[0]);
-
-    await waitFor(() => {
-      expect(screen.queryByText("The desk cannot reach the backend")).not.toBeInTheDocument();
-    });
-    expect(
-      screen.getByText("No active analyses right now. Start one from Manual Analysis."),
-    ).toBeInTheDocument();
+  it("keeps the market feed working during a history failure", async () => {
+    vi.mocked(fetchAnalyses).mockRejectedValueOnce(new Error("History outage"));
+    render(<DeskLaunchpad />);
+    expect(await screen.findByText("Research history unavailable")).toBeInTheDocument();
+    expect(await screen.findByRole("slider")).toBeInTheDocument();
+    expect(screen.queryByText("No analyses yet")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Fed rate cut?")).toBeInTheDocument();
   });
 });

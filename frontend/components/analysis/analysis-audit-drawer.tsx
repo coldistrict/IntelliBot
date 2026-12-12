@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 import { AnalysisAudit, Document, Passage, Source } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
@@ -76,6 +76,35 @@ export function AnalysisAuditDrawer({
   sources,
   focus,
 }: AnalysisAuditDrawerProps) {
+  const drawer = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const panel = drawer.current;
+    if (!open || !panel) return;
+    const trigger = document.activeElement;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    panel.querySelector("button")?.focus();
+    function trap(event: KeyboardEvent) {
+      if (event.key !== "Tab" || !panel) return;
+      const controls = panel.querySelectorAll<HTMLElement>("button:not([disabled]), a[href], [tabindex='0']");
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first?.focus();
+      }
+    }
+    window.addEventListener("keydown", trap);
+    return () => {
+      window.removeEventListener("keydown", trap);
+      document.body.style.overflow = previous;
+      if (trigger instanceof HTMLElement) trigger.focus({ preventScroll: true });
+    };
+  }, [open]);
+
   useEffect(() => {
     if (!open) {
       return;
@@ -132,23 +161,18 @@ export function AnalysisAuditDrawer({
         className="absolute inset-0 bg-black/30 backdrop-blur-[1px]"
       />
       <aside
+        ref={drawer}
         role="dialog"
         aria-modal="true"
         aria-label="How this was calculated"
-        className="absolute inset-x-0 bottom-0 top-12 overflow-y-auto border border-black/10 bg-[rgba(248,250,247,0.98)] px-5 pb-10 pt-5 shadow-[0_-12px_40px_rgba(21,29,26,0.12)] md:inset-y-0 md:left-auto md:right-0 md:top-0 md:w-[min(48rem,100vw)] md:border-l"
+        className="absolute inset-x-0 bottom-0 top-12 overflow-y-auto border border-black/10 bg-canvas break-words overscroll-contain px-5 pb-10 pt-5 shadow-[0_-12px_40px_rgba(21,29,26,0.12)] md:inset-y-0 md:left-auto md:right-0 md:top-0 md:w-[min(48rem,100vw)] md:border-l"
       >
         <div className="mx-auto max-w-4xl space-y-8">
           <div className="border-b border-black/10 pb-5">
             <div className="flex items-start justify-between gap-4">
               <div className="space-y-2">
-                <p className="eyebrow">
-                  Layered audit
-                </p>
-                <h2 className="font-serif text-3xl text-ink">How this was calculated</h2>
-                <p className="max-w-2xl text-sm leading-7 text-ink/70">
-                  This inspector shows structured scoring, uncertainty, recommendation, and source
-                  grounding details. It does not expose hidden model chain-of-thought.
-                </p>
+                <h2 className="text-xl sm:text-2xl">How this was calculated</h2>
+                <p className="mt-1 text-sm text-slateText">Inspect the evidence, model inputs and calculations behind this forecast.</p>
               </div>
               <button
                 type="button"

@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.main import app
 from app.api.routes.markets import get_polymarket_client
-from app.clients.polymarket_client import ResolvedMarketRecord
+from app.clients.polymarket_client import MarketPage, ResolvedMarketRecord
 from app.models import AnalysisRequest, AnalysisRun, Market, Recommendation, RuleParse
 from app.models.enums import (
     ClaimFamilyEnum,
@@ -319,7 +319,7 @@ def test_public_market_discovery_lists_remote_polymarket_markets(client):
             assert view == "popular"
             assert limit == 2
             assert offset == 0
-            return [
+            return MarketPage([
                 ResolvedMarketRecord(
                     polymarket_id="bitcoin-100k-2026",
                     title="Will Bitcoin hit $100k in 2026?",
@@ -357,7 +357,7 @@ def test_public_market_discovery_lists_remote_polymarket_markets(client):
                     expiry_at=None,
                     status="active",
                 ),
-            ]
+            ], next_offset=3)
 
     app.dependency_overrides[get_polymarket_client] = lambda: StubPolymarketClient()
 
@@ -367,6 +367,7 @@ def test_public_market_discovery_lists_remote_polymarket_markets(client):
     payload = response.json()
     assert payload["total"] == 2
     assert payload["has_more"] is True
+    assert payload["next_offset"] == 3
     assert payload["items"][0]["polymarket_id"] == "bitcoin-100k-2026"
     assert payload["items"][0]["category"] == "Crypto"
     assert payload["items"][0]["featured"] is True
@@ -474,7 +475,7 @@ def test_public_market_discovery_surfaces_verified_research_edge_signal(
 
     class StubPolymarketClient:
         def discover_markets(self, *, query=None, view="popular", limit=25, offset=0):
-            return [
+            return MarketPage([
                 ResolvedMarketRecord(
                     polymarket_id="filing-by-friday",
                     title="Will the filing arrive by Friday?",
@@ -491,7 +492,7 @@ def test_public_market_discovery_surfaces_verified_research_edge_signal(
                     expiry_at=None,
                     status="active",
                 )
-            ]
+            ])
 
     app.dependency_overrides[get_polymarket_client] = lambda: StubPolymarketClient()
     response = client.get("/api/markets/discover")
@@ -557,6 +558,8 @@ def test_public_market_detail_falls_back_to_local_cache(
     payload = response.json()
     assert payload["polymarket_id"] == "fed-cut-june-2026"
     assert payload["title"] == "Will the Fed cut by June 2026?"
+    assert payload["status"] == "cached"
+    assert payload["cached_at"]
 
 
 def test_review_accepts_completed_run(client):
@@ -700,23 +703,10 @@ def test_rerun_rejects_active_request(
     assert rerun_response.json()["detail"] == "Analysis is already queued or running."
 
 
-def test_auto_scan_run_processes_request(client):
-    response = client.post(
-        "/api/analyses/auto-scan/run",
-        json={"note": "Kick off the auto scanner."},
-    )
-
-    assert response.status_code == 202
-    payload = response.json()["request"]
-    assert payload["status"] == "queued"
-    assert payload["input_text"] == "AUTO_SCAN_TRIGGER"
-
-    detail_response = client.get(f"/api/analyses/{payload['id']}")
-    assert detail_response.status_code == 200
-    detail_payload = detail_response.json()
-    assert detail_payload["request"]["status"] == "complete"
-    assert detail_payload["latest_run"] is not None
-    assert detail_payload["latest_rule_parse"] is not None
+def test_retired_auto_scan_cannot_start_a_billable_placeholder(client):
+    response = client.post("/api/analyses/auto-scan/run", json={"note": "Run scan"})
+    assert response.status_code == 410
+    assert client.get("/api/analyses").json()["total"] == 0
 
 
 def test_progress_endpoint_returns_lightweight_progress_payload(

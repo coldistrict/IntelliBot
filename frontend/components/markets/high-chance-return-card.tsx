@@ -16,7 +16,7 @@ export function HighChanceReturnCard({
     return (
       <section
         aria-label="Higher-chance return check"
-        className="rounded-lg border border-black/8 bg-black/[0.02] p-3"
+        className="rounded-2xl border border-line bg-white p-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Badge variant="muted">Below return rule</Badge>
@@ -34,18 +34,18 @@ export function HighChanceReturnCard({
   return (
     <section
       aria-label="Higher-chance return check"
-      className="rounded-lg border border-[#b9892e]/30 bg-[#f0d18a]/15 p-4"
+      className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Badge variant="warning">Higher-chance return</Badge>
         <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#6a4c0a]">
-          Market-implied · not verified
+          Market prices only
         </span>
       </div>
-      <p className={cn("mt-3 font-serif text-ink", compact ? "text-xl" : "text-3xl")}>
+      <p className={cn("mt-3 font-semibold text-ink", compact ? "text-base" : "text-lg")}>
         {result.side?.toUpperCase()} · {formatPercent(result.impliedProbability)} implied
       </p>
-      <div className={cn("mt-3 grid gap-3", compact ? "grid-cols-2" : "sm:grid-cols-4")}>
+      <div className={cn("mt-3 grid gap-3 grid-cols-2")}>
         <div>
           <p className="section-label">Est. profit if correct</p>
           <p className="mt-1 font-semibold text-pine">
@@ -72,8 +72,7 @@ export function HighChanceReturnCard({
         ) : null}
       </div>
       <p className="mt-3 text-xs leading-5 text-ink/58">
-        Includes a 1% execution allowance. Fees, slippage, and price movement can reduce the return;
-        an incorrect outcome can lose the full stake.
+        Includes a 1% execution allowance. Fees and price movement can reduce the return. You could lose the full stake.
       </p>
     </section>
   );

@@ -5,6 +5,11 @@ export const API_BASE_URL =
 
 type Schema<TName extends keyof components["schemas"]> = components["schemas"][TName];
 
+export type PricePoint = Schema<"MarketPricePointResponse">;
+export type PriceInterval = "1d" | "1w" | "1m" | "max";
+export type ProviderCheck = Schema<"ProviderCheck">;
+export type AnalysisList = Schema<"AnalysisListResponse">;
+export type AnalysisFilter = "active" | "complete" | "failed";
 export type ProviderStatus = Schema<"ProviderStatusResponse">;
 export type ProviderBilling = Schema<"ProviderBillingResponse">;
 export type ProviderBillingItem = Schema<"ProviderBillingItem">;
@@ -30,7 +35,9 @@ export type AnalysisPresentation = Schema<"AnalysisPresentationResponse">;
 export type AnalysisProgressPresentation = Schema<"AnalysisProgressPresentationResponse">;
 export type AnalysisDetail = Schema<"AnalysisDetailResponse">;
 export type AnalysisProgressPayload = Schema<"AnalysisProgressPollResponse">;
-export type ManualAnalysisPayload = Schema<"ManualAnalysisCreateRequest">;
+export type ManualAnalysisPayload = Omit<Schema<"ManualAnalysisCreateRequest">, "skip_market_lookup"> & {
+  skip_market_lookup?: boolean;
+};
 export type QueuedAnalysisResponse = Schema<"AnalysisQueuedResponse">;
 export type PublicMarket = Schema<"PublicMarketResponse">;
 export type PublicMarketList = Schema<"PublicMarketListResponse">;
@@ -104,11 +111,32 @@ async function parseResponse<T>(response: Response): Promise<T> {
 }
 
 async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    cache: "no-store",
-    ...init,
-  });
-  return parseResponse<T>(response);
+  try {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(30_000),
+      ...init,
+    });
+    return await parseResponse<T>(response);
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new Error("Cannot reach the local API. Check that the backend is running.");
+    }
+    if (error instanceof Error && error.name === "TimeoutError") {
+      throw new Error(init?.method === "POST" && (path.endsWith("/manual") || path.endsWith("/rerun"))
+        ? "The request timed out. Check History before submitting another run."
+        : "The request timed out. Try again in a moment.");
+    }
+    throw error;
+  }
+}
+
+export function checkProviders() {
+  return fetchJson<ProviderCheck[]>("/api/providers/check", { method: "POST" });
+}
+
+export function fetchPriceHistory(token: string, interval: PriceInterval) {
+  return fetchJson<PricePoint[]>(`/api/markets/history/${encodeURIComponent(token)}?interval=${interval}`);
 }
 
 export async function fetchProviderStatus(): Promise<ProviderStatus> {
@@ -121,10 +149,16 @@ export async function fetchProviderBilling(refresh = false): Promise<ProviderBil
 
 export async function fetchAnalyses(params?: {
   polymarket_id?: string;
+  q?: string;
+  state?: AnalysisFilter;
+  template?: string;
   limit?: number;
   offset?: number;
 }): Promise<Schema<"AnalysisListResponse">> {
   const searchParams = new URLSearchParams();
+  if (params?.q) searchParams.set("q", params.q);
+  if (params?.state) searchParams.set("state", params.state);
+  if (params?.template) searchParams.set("template", params.template);
   if (params?.polymarket_id) {
     searchParams.set("polymarket_id", params.polymarket_id);
   }

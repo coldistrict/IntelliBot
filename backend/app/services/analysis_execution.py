@@ -39,6 +39,10 @@ def enforce_run_budget(session: Session, *, task_name: str) -> None:
     if request_id is None:
         return
     settings = get_settings()
+    request = session.get(AnalysisRequest, request_id)
+    started_at = request.started_at if request is not None else None
+    if started_at and started_at.tzinfo is None:
+        started_at = started_at.replace(tzinfo=UTC)
     calls, tokens, cost = session.execute(
         select(
             func.count(ExecutionEvent.id),
@@ -47,14 +51,11 @@ def enforce_run_budget(session: Session, *, task_name: str) -> None:
         ).where(
             ExecutionEvent.request_id == request_id,
             ExecutionEvent.event_kind == "model_call",
+            ExecutionEvent.cache_hit.is_(False),
+            ExecutionEvent.created_at >= started_at if started_at else True,
         )
     ).one()
-    request = session.get(AnalysisRequest, request_id)
-    elapsed = (
-        (datetime.now(UTC) - request.started_at).total_seconds()
-        if request is not None and request.started_at is not None
-        else 0.0
-    )
+    elapsed = (datetime.now(UTC) - started_at).total_seconds() if started_at else 0.0
     reason = None
     if int(calls) >= settings.max_run_calls:
         reason = "call_limit"
@@ -100,11 +101,14 @@ def bind_analysis_run(session: Session, analysis_run_id: int) -> None:
     request_id = _request_id.get()
     _run_id.set(analysis_run_id)
     if request_id is not None:
+        request = session.get(AnalysisRequest, request_id)
+        started_at = request.started_at if request else None
         session.execute(
             update(ExecutionEvent)
             .where(
                 ExecutionEvent.request_id == request_id,
                 ExecutionEvent.analysis_run_id.is_(None),
+                ExecutionEvent.created_at >= started_at if started_at else True,
             )
             .values(analysis_run_id=analysis_run_id)
         )
@@ -120,14 +124,38 @@ def usage_counts(payload: Mapping[str, Any]) -> tuple[int, int]:
     return int(prompt or 0), int(completion or 0)
 
 
-def estimate_cost(provider: str, prompt_tokens: int, completion_tokens: int) -> float:
-    # Conservative configurable-model estimate. The immutable token counts remain
-    # authoritative when provider pricing changes.
-    input_rate, output_rate = {
-        "openai": (0.25, 2.0),
-        "xai": (0.20, 0.50),
-    }.get(provider, (0.0, 0.0))
-    return round((prompt_tokens * input_rate + completion_tokens * output_rate) / 1_000_000, 8)
+def estimate_cost(
+    provider: str,
+    prompt_tokens: int,
+    completion_tokens: int,
+    response: Mapping[str, Any],
+) -> float:
+    """Estimate model spend from usage. Provider-reported charges take priority."""
+    usage = response.get("usage")
+    if not isinstance(usage, Mapping):
+        usage = {}
+    if provider == "xai":
+        # https://docs.grok.com/developers/cost-tracking
+        ticks = usage.get("cost_in_usd_ticks")
+        if isinstance(ticks, (str, int)) and str(ticks).isdigit():
+            return int(ticks) / 10_000_000_000
+        # Fallback for Grok 4.3 and its legacy alias without reported cost.
+        input_rate, cached_rate, output_rate = 1.25, 0.20, 2.50
+        if prompt_tokens >= 200_000:
+            input_rate, cached_rate, output_rate = 2.50, 0.40, 5.00
+    elif provider == "openai":
+        settings = get_settings()
+        input_rate = settings.openai_input_usd_per_million
+        cached_rate = settings.openai_cached_usd_per_million
+        output_rate = settings.openai_output_usd_per_million
+    else:
+        return 0.0
+
+    details = usage.get("prompt_tokens_details") or usage.get("input_tokens_details")
+    cached = details.get("cached_tokens", 0) if isinstance(details, Mapping) else 0
+    cached = max(0, min(prompt_tokens, cached)) if isinstance(cached, int) else 0
+    cost = (prompt_tokens - cached) * input_rate + cached * cached_rate
+    return round((cost + completion_tokens * output_rate) / 1_000_000, 10)
 
 
 def record_execution_event(
@@ -205,7 +233,9 @@ def record_model_call(
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
         estimated_cost_usd=(
-            0.0 if cache_hit else estimate_cost(provider, prompt_tokens, completion_tokens)
+            0.0
+            if cache_hit
+            else estimate_cost(provider, prompt_tokens, completion_tokens, response_payload or {})
         ),
         error_class=type(error).__name__ if error else None,
         detail=detail,

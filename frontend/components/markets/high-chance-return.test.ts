@@ -79,6 +79,14 @@ describe("calculateHighChanceReturn", () => {
     expect(result.reason).toContain("estimated profit does not reach $1.00");
   });
 
+  it("treats the spread boundary consistently and rejects missing, crossed and expired quotes", () => {
+    const exact = marketWithPrices({ yes_bid: 0.7, yes_ask: 0.75, no_bid: 0.25, no_ask: 0.30 });
+    expect(calculateHighChanceReturn(exact, DEFAULT_RETURN_SETTINGS).qualifies).toBe(true);
+    for (const invalid of [{ yes_bid: null }, { yes_bid: 0.8 }, { expiry_at: "2001-01-01T00:00:00Z" }]) {
+      expect(calculateHighChanceReturn({ ...exact, ...invalid }, DEFAULT_RETURN_SETTINGS).qualifies).toBe(false);
+    }
+  });
+
   it("rejects wide spreads even when midpoint probability clears the threshold", () => {
     const result = calculateHighChanceReturn(
       marketWithPrices({

@@ -1,109 +1,79 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
+import { PlugZap, RefreshCw } from "lucide-react";
 
-import { ProviderStatus, fetchProviderStatus } from "@/lib/api";
+import { checkProviders, fetchProviderStatus, ProviderCheck } from "@/lib/api";
+import { useResource } from "@/lib/use-resource";
 import { Badge } from "@/components/ui/badge";
 import { DataState } from "@/components/ui/data-state";
 import { Panel } from "@/components/ui/panel";
 
-const rows: Array<{
-  key: keyof ProviderStatus;
-  label: string;
-  note: string;
-  nextStep: string;
-}> = [
-  {
-    key: "openai_configured",
-    label: "OpenAI",
-    note: "Primary structured output model for rules, facts, verification, and the memo brief.",
-    nextStep: "Add OPENAI_API_KEY to the root .env file.",
-  },
-  {
-    key: "grok_configured",
-    label: "Grok",
-    note: "Live X intelligence and secondary narrative review.",
-    nextStep: "Add XAI_API_KEY to the root .env file.",
-  },
-  {
-    key: "search_configured",
-    label: "Search",
-    note: "Web discovery and retrieval for official sources and news coverage.",
-    nextStep: "Add TAVILY_API_KEY so the desk can discover sources.",
-  },
-  {
-    key: "fred_configured",
-    label: "FRED",
-    note: "Optional macro data feed for stronger economic-policy analysis.",
-    nextStep: "Optional: add FRED_API_KEY for richer macro data.",
-  },
-  {
-    key: "premium_session_available",
-    label: "Premium session",
-    note: "Optional session state for on-demand premium article fetches.",
-    nextStep: "Optional: save a Playwright session file when you want premium retrieval.",
-  },
-];
+const rows = [
+  ["openai", "openai_configured", "OpenAI", "Rules, evidence and research summaries", "OPENAI_API_KEY"],
+  ["grok", "grok_configured", "Grok", "Evidence review and optional X search", "XAI_API_KEY"],
+  ["search", "search_configured", "Tavily", "Web search and source discovery", "TAVILY_API_KEY"],
+  [null, "fred_configured", "FRED", "Optional economic data", "FRED_API_KEY"],
+  [null, "premium_session_available", "Premium session", "Optional publisher access", "PREMIUM_SESSION_STATE_PATH"],
+] as const;
+const labels = {
+  accepted: "Key accepted", not_configured: "Not configured", rejected: "Key rejected",
+  unavailable: "Check unavailable", limited: "Access limited", model_missing: "Model unavailable",
+};
 
 export function ProviderStatusPanel() {
-  const [status, setStatus] = useState<ProviderStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
+  const { data, error, refresh } = useResource(fetchProviderStatus);
+  const [checks, setChecks] = useState<ProviderCheck[]>([]);
+  const [checking, setChecking] = useState(false);
+  const [message, setMessage] = useState<string>();
+  async function verify() {
+    setChecks([]);
+    setMessage(undefined);
+    setChecking(true);
+    refresh();
     try {
-      const payload = await fetchProviderStatus();
-      setStatus(payload);
-      setError(null);
-    } catch (loadError) {
-      setError(
-        loadError instanceof Error ? loadError.message : "Unable to load provider status.",
-      );
+      setChecks(await checkProviders());
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Provider check unavailable.");
+    } finally {
+      setChecking(false);
     }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
+  }
   return (
-    <Panel className="p-5">
-      <div className="border-b border-black/10 pb-3">
-        <p className="section-label">Provider readiness</p>
-        <h3 className="mt-1.5 font-serif text-2xl text-ink">What the desk can use right now</h3>
+    <Panel className="p-5 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h2 className="panel-title flex items-center gap-2"><PlugZap className="text-brand" size={20} />Provider connections</h2>
+        <button type="button" onClick={() => void verify()} className="secondary-action" disabled={checking || !data}>
+          <RefreshCw size={15} className={checking ? "animate-spin" : ""} />{checking ? "Checking…" : "Check keys"}
+        </button>
       </div>
-      {error ? (
-        <DataState
-          variant="error"
-          title="Provider status unavailable"
-          note={error}
-          onRetry={() => void load()}
-          className="mt-4"
-        />
-      ) : status ? (
-        <div className="mt-2">
-          {rows.map((row) => (
-            <div
-              key={row.key}
-              className="grid gap-3 border-b border-black/10 py-4 last:border-b-0 last:pb-0 md:grid-cols-[minmax(0,1fr)_11rem]"
-            >
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-sm font-semibold text-ink">{row.label}</p>
-                  <Badge variant={status[row.key] ? "yes" : "warning"}>
-                    {status[row.key] ? "ready" : "missing"}
-                  </Badge>
+      <p className="mt-2 text-sm leading-6 text-slateText">
+        Check OpenAI, Grok and Tavily with read-only requests. A successful check confirms access to provider metadata. Usage limits and billing may still affect analyses.
+      </p>
+      {error && <DataState variant="error" title="Provider status unavailable" note={error} onRetry={refresh} className="mt-4" />}
+      {message && <p role="alert" className="mt-4 text-sm text-ember">{message}</p>}
+      {data ? (
+        <div aria-live="polite" className="mt-4 border-t border-line">
+          {rows.map(([provider, key, label, description, env]) => {
+            const result = checks.find((item) => item.provider === provider);
+            const connected = result?.status === "accepted";
+            const warning = result && !connected && result.status !== "not_configured";
+            return (
+              <div key={key} className="grid items-center gap-2 border-b border-line py-4 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:gap-5">
+                <div>
+                  <p className="text-sm font-semibold">{label}</p>
+                  <p className="mt-1 text-[13px] text-slateText">{description}</p>
                 </div>
-                <p className="mt-1 text-sm leading-6 text-ink/60">{row.note}</p>
+                <code className="break-all text-xs text-slateText">{result?.model || env}</code>
+                <Badge variant={connected ? "yes" : warning ? "no" : "muted"}>
+                  {result ? labels[result.status] : data[key] ? "Configured" : provider ? "Not configured" : "Off"}
+                </Badge>
               </div>
-              <div className="text-sm leading-6 text-ink/60 md:text-right">
-                {status[row.key] ? "No action needed." : row.nextStep}
-              </div>
-            </div>
-          ))}
+            );
+          })}
+          <p className="mt-4 text-xs leading-5 text-slateText">Settings come from the root <code>.env</code> file. Restart the API after changes. Secret values stay on the server.</p>
         </div>
-      ) : (
-        <DataState variant="loading" note="Loading provider readiness…" className="mt-2" />
-      )}
+      ) : !error && <DataState variant="loading" note="Loading provider configuration…" />}
     </Panel>
   );
 }

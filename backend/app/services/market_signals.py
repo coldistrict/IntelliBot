@@ -13,6 +13,7 @@ from app.models.enums import (
     PricedInRiskLabelEnum,
     RecommendationLabelEnum,
     RequestStatusEnum,
+    RunQualityEnum,
 )
 from app.schemas.market import ResearchEdgeSignalResponse
 
@@ -87,6 +88,8 @@ def _signal_for_run(
         conservative_probability = None
         live_price = None
 
+    if live_price is not None and not 0 < live_price < 1:
+        live_price = None
     live_edge = (
         round(conservative_probability - live_price - FRICTION_BUFFER, 4)
         if conservative_probability is not None and live_price is not None
@@ -95,18 +98,24 @@ def _signal_for_run(
     analyzed_at = run.created_at
     if analyzed_at.tzinfo is None:
         analyzed_at = analyzed_at.replace(tzinfo=UTC)
-    is_fresh = datetime.now(UTC) - analyzed_at <= MAX_SIGNAL_AGE
+    now = datetime.now(UTC)
+    is_fresh = timedelta(0) <= now - analyzed_at <= MAX_SIGNAL_AGE
+    expiry = record.expiry_at
+    if expiry and expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=UTC)
 
     disqualification = _disqualification_reason(
         recommendation_present=run.recommendation is not None,
         side=side,
-        market_status=record.status,
+        market_status="expired" if expiry and expiry <= now else record.status,
         is_fresh=is_fresh,
         confidence_label=run.confidence_label,
         priced_in_risk_label=run.priced_in_risk_label,
         conservative_probability=conservative_probability,
         live_edge=live_edge,
     )
+    if run.quality_state == RunQualityEnum.INVALID:
+        disqualification = "The latest run has insufficient usable evidence."
     status: Literal["favorable", "no_favorable_setup"]
     if disqualification is None:
         assert side is not None

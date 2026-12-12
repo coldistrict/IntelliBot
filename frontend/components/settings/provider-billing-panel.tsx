@@ -76,7 +76,7 @@ function BillingCard({ item }: { item: ProviderBillingItem }) {
           <p className="mt-3 text-xs font-semibold uppercase tracking-[0.14em] text-ink/45">
             {mainLabel}
           </p>
-          <p className="mt-1 font-serif text-4xl leading-none text-ink">{mainValue}</p>
+          <p className="mt-1 text-2xl font-semibold leading-tight tracking-tight text-ink">{mainValue}</p>
         </div>
         <Badge variant={badge.variant}>{badge.label}</Badge>
       </div>
@@ -158,13 +158,11 @@ export function ProviderBillingPanel() {
     <Panel className="p-5" aria-labelledby="billing-heading">
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-black/8 pb-4">
         <div>
-          <p className="section-label">API budget</p>
-          <h3 id="billing-heading" className="mt-1.5 font-serif text-2xl text-ink">
+          <h3 id="billing-heading" className="panel-title">
             Credits and monthly spend
           </h3>
           <p className="mt-1 max-w-2xl text-sm leading-6 text-ink/58">
-            Grok reports an exact prepaid balance. OpenAI remaining funds are an estimate based on
-            the monthly budget you set.
+            Optional billing credentials are separate from the keys used for research.
           </p>
         </div>
         <div className="flex items-center gap-3">

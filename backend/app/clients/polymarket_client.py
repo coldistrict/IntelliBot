@@ -1,16 +1,30 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
-from urllib.parse import urlparse
+from time import sleep
+from typing import Any, Literal
+from urllib.parse import quote, urlparse
 
 import httpx
 
 from app.config.settings import get_settings
 
 HttpQueryParams = dict[str, str | int | float | bool | None]
+
+
+PriceInterval = Literal["1d", "1w", "1m", "max"]
+BUCKET_SECONDS = {"1d": 600, "1w": 3600, "1m": 10800, "max": 43200}
+
+
+class MarketSelectionError(ValueError):
+    """User-facing errors when an explicit market cannot be analyzed."""
+
+
+class MarketFeedUnavailable(Exception):
+    """The public feed could not be read. An empty result is a separate case."""
 
 
 @dataclass
@@ -37,6 +51,7 @@ class ResolvedMarketRecord:
     image: str | None = None
     featured: bool = False
     is_new: bool = False
+    change_24h: float | None = None
     closed: bool = False
     resolved_outcome: str | None = None
     closed_time: datetime | None = None
@@ -50,17 +65,24 @@ class PriceHistoryPoint:
     price: float
 
 
+@dataclass(frozen=True)
+class MarketPage:
+    items: list[ResolvedMarketRecord]
+    next_offset: int | None = None
+
+
 class PolymarketClient:
     def __init__(self, *, enabled: bool = True) -> None:
         settings = get_settings()
         self.base_url = settings.polymarket_gamma_base_url.rstrip("/")
-        self.clob_base_url = settings.polymarket_clob_base_url.rstrip("/")
+        self.data_base_url = settings.polymarket_data_base_url.rstrip("/")
         self.enabled = enabled
 
     def get_market_by_id(self, market_id: str) -> ResolvedMarketRecord | None:
         if not self.enabled:
             return None
-        return self._fetch_market(f"/markets/{market_id}")
+        record = self._fetch_market(f"/markets/{quote(market_id, safe='')}")
+        return record if record and record.polymarket_id == market_id else None
 
     def get_market_by_url(self, url: str) -> ResolvedMarketRecord | None:
         if not self.enabled:
@@ -68,41 +90,59 @@ class PolymarketClient:
         slug = self._slug_from_url(url)
         if not slug:
             return None
-        return self._fetch_market(f"/markets/slug/{slug}")
+        record = self._fetch_market(f"/markets/slug/{quote(slug, safe='')}")
+        if record is not None:
+            return record
+        event = self._get_json(f"/events/slug/{quote(slug, safe='')}")
+        if not isinstance(event, dict):
+            return None
+        choices = self._records_from_search_payload({"events": [event]}, limit=2)
+        if len(choices) > 1:
+            raise MarketSelectionError("This event has several markets. Select one in Markets or use its ID.")
+        return choices[0] if choices else None
 
     def search_markets_for_claim(self, query: str, *, limit: int = 8) -> list[ResolvedMarketRecord]:
         if not self.enabled or not query.strip():
             return []
-        payload = self._get_json("/public-search", params={"q": query, "limit": limit})
+        payload = self._get_json(
+            "/public-search",
+            params={"q": query, "limit_per_type": limit, "events_status": "active"},
+        )
         if payload is None:
             return []
 
         return self._records_from_search_payload(payload, limit=limit)
 
-    def get_price_history(self, token_id: str) -> list[PriceHistoryPoint]:
+    def get_price_history(
+        self, token_id: str, *, interval: PriceInterval = "1m"
+    ) -> list[PriceHistoryPoint]:
         if not self.enabled or not token_id:
             return []
+        # Each range fits within one 10,000-row Data API page, including the terminal tick.
         payload = self._get_json_from(
-            self.clob_base_url,
+            self.data_base_url,
             "/prices-history",
-            params={"market": token_id, "interval": "max", "fidelity": 60},
+            params={
+                "token_id": token_id,
+                "interval": interval,
+                "bucket_seconds": BUCKET_SECONDS[interval],
+            },
         )
-        history = payload.get("history", []) if isinstance(payload, dict) else []
-        points: list[PriceHistoryPoint] = []
-        for row in history:
+        if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+            raise MarketFeedUnavailable("Price history is temporarily unavailable.")
+        points: dict[datetime, float] = {}
+        for row in payload["data"]:
             if not isinstance(row, dict):
                 continue
-            timestamp = self._coerce_float(row.get("t"))
-            price = self._coerce_float(row.get("p"))
+            timestamp = self._coerce_float(row.get("timestamp"))
+            price = self._coerce_float(row.get("price"))
             if timestamp is None or price is None or not 0 <= price <= 1:
                 continue
-            points.append(
-                PriceHistoryPoint(
-                    observed_at=datetime.fromtimestamp(timestamp, tz=UTC),
-                    price=price,
-                )
-            )
-        return sorted(points, key=lambda point: point.observed_at)
+            try:
+                points[datetime.fromtimestamp(timestamp, tz=UTC)] = price
+            except (ValueError, OSError, OverflowError):
+                continue
+        return [PriceHistoryPoint(at, points[at]) for at in sorted(points)]
 
     def discover_markets(
         self,
@@ -111,38 +151,63 @@ class PolymarketClient:
         view: str = "popular",
         limit: int = 25,
         offset: int = 0,
-    ) -> list[ResolvedMarketRecord]:
+    ) -> MarketPage:
         if not self.enabled:
-            return []
+            return MarketPage([])
         if query and query.strip():
             payload = self._get_json(
                 "/public-search",
-                params={"q": query.strip(), "limit": limit},
+                params={"q": query.strip(), "limit_per_type": limit, "events_status": "active"},
             )
-            return self._records_from_search_payload(payload, limit=limit) if payload is not None else []
+            if not isinstance(payload, dict):
+                raise MarketFeedUnavailable("Polymarket search is temporarily unavailable.")
+            return MarketPage(self._records_from_search_payload(payload, limit=limit))
 
         order_by_view = {
-            "popular": ("volume", False),
-            "trending": ("volume24hr", False),
-            "liquidity": ("liquidity", False),
-            "closing_soon": ("endDate", True),
-            "newest": ("createdAt", False),
+            "popular": "volumeNum",
+            "trending": "volume24hr",
+            "liquidity": "liquidityNum",
+            "closing_soon": "endDate",
+            "newest": "createdAt",
         }
-        order, ascending = order_by_view.get(view, order_by_view["popular"])
-        payload = self._get_json(
-            "/events",
-            params={
-                "active": "true",
-                "closed": "false",
-                "limit": limit,
-                "offset": offset,
-                "order": order,
-                "ascending": str(ascending).lower(),
-            },
-        )
-        if payload is None:
-            return []
-        return self._records_from_events_payload(payload, view=view, limit=limit)
+        # Page markets directly. Offsets count raw Gamma rows, including skipped
+        # non-binary contracts. Paging events then trimming children loses markets.
+        batch_size = min(100, max(25, limit * 2))
+        records: list[ResolvedMarketRecord] = []
+        seen: set[str] = set()
+        now = datetime.now(UTC)
+        for _ in range(3):
+            payload = self._get_json(
+                "/markets",
+                params={
+                    "active": "true",
+                    "closed": "false",
+                    "limit": batch_size,
+                    "offset": offset,
+                    "order": order_by_view[view],
+                    "ascending": str(view == "closing_soon").lower(),
+                    "end_date_min": now.isoformat(),
+                },
+            )
+            if not isinstance(payload, list):
+                if records:
+                    return MarketPage(records, offset)
+                raise MarketFeedUnavailable("Polymarket is temporarily unavailable.")
+            for index, row in enumerate(payload):
+                offset += 1
+                if not isinstance(row, dict) or not self._is_binary(row):
+                    continue
+                self._append_live_record(records, seen, self._record_from_payload(row))
+                if len(records) == limit:
+                    more = index + 1 < len(payload) or len(payload) == batch_size
+                    return MarketPage(records, offset if more else None)
+            if len(payload) < batch_size:
+                return MarketPage(records)
+        return MarketPage(records, offset)
+
+    def _is_binary(self, row: dict[str, Any]) -> bool:
+        labels = self._coerce_json_list(row.get("outcomes"))
+        return sorted(label.strip().lower() for label in labels) == ["no", "yes"]
 
     def _records_from_search_payload(
         self,
@@ -153,24 +218,26 @@ class PolymarketClient:
         candidates: list[ResolvedMarketRecord] = []
         seen_market_ids: set[str] = set()
 
-        for market_payload in payload.get("markets", []) if isinstance(payload, dict) else []:
-            if not isinstance(market_payload, dict):
+        for market_payload in (payload.get("markets") or []) if isinstance(payload, dict) else []:
+            if not isinstance(market_payload, dict) or not self._is_binary(market_payload):
                 continue
             record = self._record_from_payload(market_payload)
             self._append_live_record(candidates, seen_market_ids, record)
 
-        for event_payload in payload.get("events", []) if isinstance(payload, dict) else []:
+        for event_payload in (payload.get("events") or []) if isinstance(payload, dict) else []:
             if not isinstance(event_payload, dict):
                 continue
             event_slug = event_payload.get("slug")
             event_title = event_payload.get("title")
             event_category = self._coerce_string(event_payload.get("category"))
-            event_image = self._coerce_string(event_payload.get("image") or event_payload.get("icon"))
+            event_image = self._coerce_string(
+                event_payload.get("image") or event_payload.get("icon")
+            )
             markets = event_payload.get("markets")
             if not isinstance(markets, list):
                 continue
             for market_payload in markets:
-                if not isinstance(market_payload, dict):
+                if not isinstance(market_payload, dict) or not self._is_binary(market_payload):
                     continue
                 record = self._record_from_payload(
                     market_payload,
@@ -187,7 +254,7 @@ class PolymarketClient:
 
     def _fetch_market(self, path: str) -> ResolvedMarketRecord | None:
         payload = self._get_json(path)
-        if payload is None:
+        if not isinstance(payload, dict) or not self._is_binary(payload):
             return None
         return self._record_from_payload(payload)
 
@@ -201,49 +268,20 @@ class PolymarketClient:
         *,
         params: HttpQueryParams | None = None,
     ) -> Any | None:
-        try:
-            with httpx.Client(timeout=20.0) as client:
-                response = client.get(f"{base_url}{path}", params=params)
-                response.raise_for_status()
-        except httpx.HTTPError:
-            return None
-
-        return response.json()
-
-    def _records_from_events_payload(
-        self,
-        payload: Any,
-        *,
-        view: str,
-        limit: int,
-    ) -> list[ResolvedMarketRecord]:
-        records: list[ResolvedMarketRecord] = []
-        seen_market_ids: set[str] = set()
-        events = payload if isinstance(payload, list) else []
-        for event_payload in events:
-            if not isinstance(event_payload, dict):
-                continue
-            markets = event_payload.get("markets")
-            if isinstance(markets, list):
-                for market_payload in markets:
-                    if not isinstance(market_payload, dict):
-                        continue
-                    record = self._record_from_payload(
-                        market_payload,
-                        event_slug=self._coerce_string(event_payload.get("slug")),
-                        event_title=self._coerce_string(event_payload.get("title")),
-                        event_category=self._coerce_string(event_payload.get("category")),
-                        event_image=self._coerce_string(
-                            event_payload.get("image") or event_payload.get("icon")
-                        ),
-                        event_featured=bool(event_payload.get("featured")),
-                        event_new=bool(event_payload.get("new")),
-                    )
-                    self._append_live_record(records, seen_market_ids, record)
-            else:
-                record = self._record_from_payload(event_payload)
-                self._append_live_record(records, seen_market_ids, record)
-        return self._sort_records_for_view(records, view=view)[:limit]
+        # Only public reads are retried. Respect rate limits and permanent errors.
+        with httpx.Client(timeout=8.0) as client:
+            for attempt in range(2):
+                try:
+                    response = client.get(f"{base_url}{path}", params=params)
+                    if response.status_code not in {408, 500, 502, 503, 504}:
+                        return response.json() if response.is_success else None
+                except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError):
+                    pass
+                except (httpx.HTTPError, ValueError):
+                    return None
+                if not attempt:
+                    sleep(0.25)
+        return None
 
     def _record_from_payload(
         self,
@@ -258,32 +296,59 @@ class PolymarketClient:
     ) -> ResolvedMarketRecord:
         outcomes = self._coerce_json_list(payload.get("outcomes"))
         outcome_prices = self._coerce_json_list(payload.get("outcomePrices"))
-        token_ids = self._coerce_json_list(payload.get("clobTokenIds"))
+        id_field = "positionIds" if payload.get("version") == "v2" else "clobTokenIds"
+        token_ids = self._coerce_json_list(payload.get(id_field))
         yes_price, no_price = self._resolve_binary_prices(outcomes, outcome_prices)
         yes_token_id, no_token_id = self._resolve_binary_tokens(outcomes, token_ids)
         best_bid = self._coerce_float(payload.get("bestBid"))
         best_ask = self._coerce_float(payload.get("bestAsk"))
-        slug = event_slug or payload.get("slug")
+        if best_bid is not None and not 0 < best_bid < 1:
+            best_bid = None
+        if best_ask is not None and not 0 < best_ask < 1:
+            best_ask = None
+        if best_ask is not None and best_bid is not None and best_bid > best_ask:
+            best_bid = best_ask = None
+        # bestBid, bestAsk and price changes describe the first outcome.
+        inverse = bool(outcomes) and outcomes[0].strip().lower() == "no"
+        change = self._coerce_float(payload.get("oneDayPriceChange"))
+
+        def complement(price: float | None) -> float | None:
+            return round(1 - price, 8) if price is not None else None
+
+        if inverse:
+            best_bid, best_ask = complement(best_ask), complement(best_bid)
+            change = -change if change is not None else None
+        events = payload.get("events")
+        if isinstance(events, list) and events and isinstance(events[0], dict):
+            event = events[0]
+            event_slug = event_slug or self._coerce_string(event.get("slug"))
+            event_title = event_title or self._coerce_string(event.get("title"))
+            event_category = event_category or self._coerce_string(event.get("category"))
+            event_image = event_image or self._coerce_string(event.get("image"))
+            event_featured = event_featured or self._coerce_bool(event.get("featured"))
+        slug = self._coerce_string(payload.get("slug"))
+        path = event_slug or slug
+        if event_slug and slug and event_slug != slug:
+            path = f"{event_slug}/{slug}"
         closed = self._coerce_bool(payload.get("closed"))
         active = self._coerce_bool(payload.get("active"))
         status = "closed" if closed else "active" if active else None
         category = event_category or self._coerce_string(payload.get("category"))
-        image = event_image or self._coerce_string(payload.get("image") or payload.get("icon"))
+        image = self._coerce_string(payload.get("image") or payload.get("icon")) or event_image
 
         description = payload.get("description")
-        if event_title and description:
-            description = f"{event_title}\n\n{description}"
 
         return ResolvedMarketRecord(
             polymarket_id=str(payload.get("id") or ""),
             title=payload.get("question") or "Untitled Polymarket market",
-            url=f"https://polymarket.com/event/{slug}" if slug else None,
+            url=f"https://polymarket.com/event/{path}" if path else None,
             rules_text=payload.get("resolutionSource"),
             description=description,
-            yes_bid=best_bid if best_bid is not None else yes_price,
-            yes_ask=best_ask if best_ask is not None else yes_price,
-            no_bid=(1 - best_ask) if best_ask is not None else no_price,
-            no_ask=(1 - best_bid) if best_bid is not None else no_price,
+            yes_bid=best_bid,
+            yes_ask=best_ask,
+            no_bid=complement(best_ask),
+            no_ask=complement(best_bid),
+            change_24h=change,
             liquidity=self._coerce_float(payload.get("liquidityNum") or payload.get("liquidity")),
             volume_24h=self._coerce_float(
                 payload.get("volume24hr")
@@ -291,10 +356,12 @@ class PolymarketClient:
                 or payload.get("volume_24hr")
             ),
             spread=self._resolve_spread(best_bid, best_ask),
-            expiry_at=self._coerce_datetime(payload.get("endDateIso") or payload.get("endDate")),
+            expiry_at=self._coerce_datetime(payload.get("endDate") or payload.get("endDateIso")),
             status=status,
             volume=self._coerce_float(payload.get("volumeNum") or payload.get("volume")),
-            created_at=self._coerce_datetime(payload.get("createdAt") or payload.get("creationDate")),
+            created_at=self._coerce_datetime(
+                payload.get("createdAt") or payload.get("creationDate")
+            ),
             category=category,
             event_title=event_title,
             event_slug=event_slug,
@@ -306,6 +373,7 @@ class PolymarketClient:
                 closed=closed,
                 uma_resolution_status=self._coerce_string(payload.get("umaResolutionStatus")),
                 yes_price=yes_price,
+                no_price=no_price,
             ),
             closed_time=self._coerce_datetime(
                 payload.get("closedTime") or payload.get("umaEndDate")
@@ -368,41 +436,12 @@ class PolymarketClient:
     ) -> None:
         if not record.polymarket_id or record.status != "active":
             return
+        if record.expiry_at is not None and record.expiry_at <= datetime.now(UTC):
+            return
         if record.polymarket_id in seen_market_ids:
             return
         records.append(record)
         seen_market_ids.add(record.polymarket_id)
-
-    @staticmethod
-    def _sort_records_for_view(
-        records: list[ResolvedMarketRecord],
-        *,
-        view: str,
-    ) -> list[ResolvedMarketRecord]:
-        if view == "closing_soon":
-            return sorted(
-                records,
-                key=lambda record: (
-                    record.expiry_at.timestamp() if record.expiry_at is not None else float("inf")
-                ),
-            )
-        if view == "newest":
-            return sorted(
-                records,
-                key=lambda record: (
-                    record.created_at.timestamp() if record.created_at is not None else float("-inf")
-                ),
-                reverse=True,
-            )
-        attribute = {
-            "liquidity": "liquidity",
-            "trending": "volume_24h",
-        }.get(view, "volume")
-        return sorted(
-            records,
-            key=lambda record: getattr(record, attribute) or float("-inf"),
-            reverse=True,
-        )
 
     @staticmethod
     def _derive_resolved_outcome(
@@ -410,6 +449,7 @@ class PolymarketClient:
         closed: bool,
         uma_resolution_status: str | None,
         yes_price: float | None,
+        no_price: float | None,
     ) -> str | None:
         if not closed or yes_price is None:
             return None
@@ -418,14 +458,16 @@ class PolymarketClient:
             "",
         }:
             return None
-        if yes_price >= 0.99:
+        if (yes_price, no_price) == (1, 0):
             return "yes"
-        if yes_price <= 0.01:
+        if (yes_price, no_price) == (0, 1):
             return "no"
         return None
 
     @staticmethod
-    def _resolve_binary_prices(outcomes: list[str], prices: list[str]) -> tuple[float | None, float | None]:
+    def _resolve_binary_prices(
+        outcomes: list[str], prices: list[str]
+    ) -> tuple[float | None, float | None]:
         if len(outcomes) < 2 or len(prices) < 2:
             return (None, None)
         lookup = {
@@ -445,7 +487,8 @@ class PolymarketClient:
         if not isinstance(value, (int, float, str)):
             return None
         try:
-            return float(value)
+            number = float(value)
+            return number if math.isfinite(number) else None
         except (TypeError, ValueError):
             return None
 
@@ -454,6 +497,7 @@ class PolymarketClient:
         if not value or not isinstance(value, str):
             return None
         try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00"))
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
         except ValueError:
             return None
