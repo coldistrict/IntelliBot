@@ -14,11 +14,13 @@ import httpx
 import trafilatura
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.clients.openai_client import get_openai_client
 from app.clients.fred_client import FredClient
-from app.clients.polymarket_client import PolymarketClient, ResolvedMarketRecord
+from app.clients.polymarket_client import MarketFeedUnavailable, MarketSelectionError, PolymarketClient, ResolvedMarketRecord
 from app.clients.tavily_client import TavilyClient
 from app.clients.xai_client import get_xai_client
 from app.db.session import get_session_factory
@@ -45,6 +47,7 @@ from app.models.enums import (
     DirectnessEnum,
     EvidenceRoleEnum,
     InputTypeEnum,
+    ModeEnum,
     NarrativePhaseEnum,
     PricedInRiskLabelEnum,
     QualitativeLabelEnum,
@@ -58,6 +61,7 @@ from app.models.enums import (
     VerifierStatusEnum,
 )
 from app.services.analysis_execution import (
+    RunBudgetExceeded,
     bind_analysis_run,
     execution_context,
     record_execution_event,
@@ -109,7 +113,7 @@ from app.services.analysis_progress import (
     mark_stage_skipped,
 )
 from app.services.prompt_loader import load_prompt
-from app.services.market_matching import assess_market_match
+from app.services.market_matching import assess_market_match, rank_market_matches
 from app.services.deadline_policy import deadline_uncertainty_adjustment
 from app.services.retrieval_lanes import FredRetrievalLane, RetrievalLane
 
@@ -738,6 +742,8 @@ class AnalysisProcessor:
                 if request is None:
                     return
                 self._mark_running(session, request)
+                if request.mode == ModeEnum.AUTO and request.input_text == "AUTO_SCAN_TRIGGER":
+                    raise MarketSelectionError("Auto-scan was retired. Select a market or enter a claim.")
 
             with self.session_factory() as session:
                 request = session.get(AnalysisRequest, request_id)
@@ -802,13 +808,14 @@ class AnalysisProcessor:
                 failed_stage = request.current_stage or "normalize"
                 if failed_stage not in STAGE_CONFIG_BY_KEY:
                     failed_stage = "normalize"
-                mark_stage_failed(
-                    request,
-                    failed_stage,
-                    f"Stopped here because the pipeline raised an error: {str(exc)[:240]}",
-                )
+                if isinstance(exc, (MarketSelectionError, RunBudgetExceeded)):
+                    reason = str(exc)
+                else:
+                    logger.error("Request %s failed in %s (%s)", request.id, failed_stage, type(exc).__name__)
+                    reason = "An internal error stopped the analysis. Check the backend and provider settings."
+                mark_stage_failed(request, failed_stage, reason)
                 request.status = RequestStatusEnum.FAILED
-                request.error_message = str(exc)[:2000]
+                request.error_message = reason
                 request.completed_at = datetime.now(UTC)
                 session.add(request)
                 session.commit()
@@ -828,18 +835,18 @@ class AnalysisProcessor:
         session.commit()
 
     def _resolve_market(self, session: Session, request: AnalysisRequest) -> Market | None:
-        if request.market_id:
-            market = session.get(Market, request.market_id)
-            if market is not None:
-                self._refresh_price_history(session, market)
-                mark_stage_skipped(
-                    request,
-                    "market_lookup",
-                    "Using the market already linked to this request.",
-                )
-                session.add(request)
-                session.commit()
-                return market
+        payload = request.input_payload or {}
+        if payload.get("skip_market_lookup"):
+            request.market_id = None
+            mark_stage_skipped(request, "market_lookup", "Market linking was turned off.")
+            session.commit()
+            return None
+
+        linked = session.get(Market, request.market_id) if request.market_id else None
+        if linked is not None and not self.enable_remote_calls:
+            mark_stage_skipped(request, "market_lookup", "Using the saved market in offline mode.")
+            session.commit()
+            return linked
 
         session.add(request)
         session.flush()
@@ -855,9 +862,11 @@ class AnalysisProcessor:
         session.commit()
 
         resolved_market: ResolvedMarketRecord | None = None
-        confirmed_market_id = (request.input_payload or {}).get("confirmed_polymarket_market_id")
-        if request.input_type == InputTypeEnum.CUSTOM_CLAIM and confirmed_market_id:
-            resolved_market = self.polymarket_client.get_market_by_id(str(confirmed_market_id))
+        confirmed_market_id = payload.get("confirmed_polymarket_market_id")
+        if linked is not None or confirmed_market_id:
+            # A previous snapshot identifies the market, never the price for a new run.
+            target = linked.polymarket_id if linked is not None else str(confirmed_market_id)
+            resolved_market = self.polymarket_client.get_market_by_id(target)
         elif request.input_type == InputTypeEnum.CUSTOM_CLAIM:
             resolved_market = self._find_matching_market_for_claim(session, request.input_text)
         elif request.input_type == InputTypeEnum.MARKET_ID:
@@ -865,15 +874,23 @@ class AnalysisProcessor:
         elif request.input_type == InputTypeEnum.MARKET_URL:
             resolved_market = self.polymarket_client.get_market_by_url(request.input_text)
 
+        if resolved_market is not None and self.enable_remote_calls:
+            if resolved_market.status != "active" or (
+                resolved_market.expiry_at and resolved_market.expiry_at <= datetime.now(UTC)
+            ):
+                raise MarketSelectionError("This market has ended or is no longer active. Choose an open market.")
+
         if resolved_market is None:
+            if self.enable_remote_calls and (
+                request.input_type != InputTypeEnum.CUSTOM_CLAIM or confirmed_market_id or linked
+            ):
+                raise MarketSelectionError(
+                    "Could not load an open Yes/No market. Check the market ID or URL and retry."
+                )
             mark_stage_complete(
                 request,
                 "market_lookup",
-                (
-                    "No matching Polymarket market was found with enough confidence, so the run will continue without a market-price prior."
-                    if request.input_type == InputTypeEnum.CUSTOM_CLAIM
-                    else "No matching Polymarket market metadata was found, so the run will continue without linked market context."
-                ),
+                "No confident match. Continuing without a market price.",
             )
             session.add(request)
             session.commit()
@@ -919,41 +936,17 @@ class AnalysisProcessor:
         session: Session,
         claim: str,
     ) -> ResolvedMarketRecord | None:
-        candidates: list[ResolvedMarketRecord] = []
-
-        local_markets = session.scalars(select(Market).limit(200)).all()
-        for market in local_markets:
-            if market.status == "closed":
-                continue
-            candidates.append(self._resolved_record_from_market(market))
-
-        search_method = getattr(self.polymarket_client, "search_markets_for_claim", None)
-        if callable(search_method):
-            candidates.extend(search_method(claim, limit=10))
-
-        ranked: list[tuple[float, ResolvedMarketRecord]] = []
-        seen_ids: set[str] = set()
-        for candidate in candidates:
-            if not candidate.polymarket_id or candidate.polymarket_id in seen_ids:
-                continue
-            seen_ids.add(candidate.polymarket_id)
-            if candidate.status == "closed":
-                continue
-            assessment = assess_market_match(claim, candidate)
-            if assessment.auto_link:
-                ranked.append((assessment.score, candidate))
-
-        if not ranked:
-            return None
-        ranked.sort(
-            key=lambda item: (
-                item[0],
-                item[1].liquidity or 0.0,
-                item[1].volume_24h or 0.0,
-            ),
-            reverse=True,
-        )
-        return ranked[0][1]
+        if self.enable_remote_calls:
+            # Never use an old local quote as the automatic prior.
+            candidates = self.polymarket_client.search_markets_for_claim(claim, limit=10)
+        else:
+            candidates = [
+                self._resolved_record_from_market(market)
+                for market in session.scalars(select(Market).limit(200))
+            ]
+            candidates.extend(self.polymarket_client.search_markets_for_claim(claim, limit=10))
+        ranked = rank_market_matches(claim, candidates)
+        return ranked[0][1] if ranked and ranked[0][0].auto_link else None
 
     @staticmethod
     def _resolved_record_from_market(market: Market) -> ResolvedMarketRecord:
@@ -979,31 +972,37 @@ class AnalysisProcessor:
     def _refresh_price_history(self, session: Session, market: Market) -> None:
         if not self.enable_remote_calls or not market.id:
             return
-        existing = {
-            (point.token_id, point.observed_at)
-            for point in session.scalars(
-                select(MarketPricePoint).where(MarketPricePoint.market_id == market.id)
-            ).all()
-        }
-        added = 0
+        # Store only new samples. The unique key works across concurrent runs
+        # and avoids comparing timezone-aware feed timestamps to naive DB values.
+        insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else postgres_insert
+        statement = (
+            insert(MarketPricePoint)
+            .on_conflict_do_nothing(index_elements=["market_id", "token_id", "observed_at"])
+            .returning(MarketPricePoint.id)
+        )
+        samples = []
+        unavailable = False
         for outcome, token_id in (("yes", market.yes_token_id), ("no", market.no_token_id)):
             if not token_id:
                 continue
-            for point in self.polymarket_client.get_price_history(token_id)[-500:]:
-                if (token_id, point.observed_at) in existing:
-                    continue
-                session.add(
-                    MarketPricePoint(
-                        market_id=market.id,
-                        token_id=token_id,
-                        outcome=outcome,
-                        price=point.price,
-                        observed_at=point.observed_at,
-                        fetched_at=datetime.now(UTC),
-                    )
-                )
-                existing.add((token_id, point.observed_at))
-                added += 1
+            try:
+                points = self.polymarket_client.get_price_history(token_id)
+            except MarketFeedUnavailable:
+                unavailable = True
+                continue
+            fetched_at = datetime.now(UTC)
+            samples.extend(
+                {
+                    "market_id": market.id,
+                    "token_id": token_id,
+                    "outcome": outcome,
+                    "price": point.price,
+                    "observed_at": point.observed_at,
+                    "fetched_at": fetched_at,
+                }
+                for point in points[-500:]
+            )
+        added = len(session.execute(statement, samples).all()) if samples else 0
         record_execution_event(
             session,
             stage_key="market_lookup",
@@ -1011,35 +1010,10 @@ class AnalysisProcessor:
             result_mode=(
                 ExecutionResultModeEnum.MODEL if added else ExecutionResultModeEnum.SKIPPED
             ),
-            provider="polymarket_clob",
-            detail={"market_id": market.polymarket_id, "points_added": added},
+            provider="polymarket_data",
+            detail={"market_id": market.polymarket_id, "points_added": added, "unavailable": unavailable},
         )
         session.flush()
-
-    @classmethod
-    def _market_match_score(
-        cls,
-        claim: str,
-        *,
-        title: str | None,
-        description: str | None,
-        rules_text: str | None,
-    ) -> float:
-        claim_terms = cls._signal_terms(cls._expand_search_aliases(claim))
-        if not claim_terms:
-            return 0.0
-        title_terms = cls._signal_terms(cls._expand_search_aliases(title or ""))
-        full_terms = cls._signal_terms(
-            cls._expand_search_aliases(" ".join(part or "" for part in [title, description, rules_text]))
-        )
-        if not full_terms:
-            return 0.0
-
-        full_coverage = len(claim_terms.intersection(full_terms)) / len(claim_terms)
-        title_coverage = len(claim_terms.intersection(title_terms)) / len(claim_terms)
-        missing_penalty = min(len(claim_terms.difference(full_terms)) * 0.03, 0.18)
-        score = (full_coverage * 0.68) + (title_coverage * 0.32) - missing_penalty
-        return round(max(min(score, 1.0), 0.0), 4)
 
     def _build_rule_parse(
         self,
@@ -2737,6 +2711,8 @@ class AnalysisProcessor:
                         schema_model=EvidenceAdjudicationDraft,
                     )
                 )
+            except RunBudgetExceeded:
+                raise
             except Exception:
                 logger.exception("OpenAI evidence adjudication failed; falling back to other judges.")
 
@@ -2766,6 +2742,8 @@ class AnalysisProcessor:
                             tools=[],
                         )
                     )
+            except RunBudgetExceeded:
+                raise
             except Exception:
                 logger.exception("Grok evidence adjudication failed; falling back to available judges.")
 
@@ -3535,8 +3513,6 @@ class AnalysisProcessor:
             return None
         if market.yes_bid is not None and market.yes_ask is not None:
             return round((market.yes_bid + market.yes_ask) / 2, 4)
-        if market.yes_ask is not None:
-            return round(market.yes_ask, 4)
         return None
 
     def _factor_weight(self, fact: FactClaim, factor: Factor) -> float:
@@ -4133,8 +4109,6 @@ class AnalysisProcessor:
             return PricedInRiskLabelEnum.LOW, {"basis": "source_age_fallback", "attributed": False}
         if age_hours <= 24:
             return PricedInRiskLabelEnum.MEDIUM, {"basis": "source_age_fallback", "attributed": False}
-        if market is not None and market.spread is not None and market.spread <= 0.03:
-            return PricedInRiskLabelEnum.HIGH, {"basis": "source_age_fallback", "attributed": False}
         return PricedInRiskLabelEnum.HIGH, {"basis": "source_age_fallback", "attributed": False}
 
     @staticmethod
@@ -4164,7 +4138,7 @@ class AnalysisProcessor:
         magnitude = abs(movement)
         risk = "high" if magnitude >= 0.05 else "medium" if magnitude >= 0.02 else "low"
         return {
-            "basis": "clob_price_history",
+            "basis": "polymarket_price_history",
             "risk": risk,
             "attributed": magnitude >= 0.02,
             "evidence_published_at": evidence_time.isoformat(),

@@ -22,6 +22,7 @@ import { DataState } from "@/components/ui/data-state";
 import { Panel } from "@/components/ui/panel";
 import { ResearchEdgeSignalCard } from "@/components/markets/research-edge-signal";
 import { cn } from "@/lib/utils";
+import { compactCurrency } from "@/components/markets/market-format";
 
 type AnalysisDetailClientProps = {
   analysisId: string;
@@ -365,6 +366,7 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
   const [isAuditOpen, setIsAuditOpen] = useState(false);
   const [auditFocus, setAuditFocus] = useState<AuditFocus | null>(null);
   const [journalEvents, setJournalEvents] = useState<JournalEvent[]>([]);
+  const [journalBusy, setJournalBusy] = useState(false);
   const [journalError, setJournalError] = useState<string | null>(null);
   const [beforeProbability, setBeforeProbability] = useState("50");
   const [beforeAction, setBeforeAction] = useState<"yes" | "no" | "no_bet">("no_bet");
@@ -373,11 +375,25 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
   const [rationale, setRationale] = useState("");
   const [whatChanged, setWhatChanged] = useState("");
 
+  const runId = detail?.latest_run?.id;
   useEffect(() => {
+    let cancelled = false;
+    setJournalError(null);
+    setJournalEvents([]);
+    setBeforeProbability("50");
+    setBeforeAction("no_bet");
+    setAfterDecision("no_bet");
+    setConviction("3");
+    setRationale("");
+    setWhatChanged("");
+    setJournalBusy(Boolean(runId));
+    if (!runId) return;
     void fetchJournal(analysisId)
-      .then((payload) => setJournalEvents(payload.events))
-      .catch(() => undefined);
-  }, [analysisId, detail?.request.status]);
+      .then((payload) => { if (!cancelled) setJournalEvents(payload.events); })
+      .catch(() => { if (!cancelled) setJournalError("Could not load journal entries."); })
+      .finally(() => { if (!cancelled) setJournalBusy(false); });
+    return () => { cancelled = true; };
+  }, [analysisId, runId]);
 
   const artifactStatusMap = useMemo(() => {
     const map = new Map<string, PresentationArtifactStatus>();
@@ -427,12 +443,9 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
     return grouped;
   }, [detail]);
 
-  if (error) {
+  if (!detail && error) {
     return (
-      <Panel className="p-8">
-        <p className="eyebrow">Analysis detail</p>
-        <p className="mt-4 text-sm leading-7 text-ember">{error}</p>
-      </Panel>
+      <DataState variant="error" title="Analysis unavailable" note={error} onRetry={refreshDetail} />
     );
   }
 
@@ -451,6 +464,7 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
 
   const isRunning = ["queued", "running"].includes(detail.request.status);
   const isFailed = detail.request.status === "failed";
+  const invalid = detail.request.quality_state === "invalid";
   const hasProbabilityRange =
     detail.latest_run?.p_low !== null &&
     detail.latest_run?.p_low !== undefined &&
@@ -479,8 +493,8 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
   const recommendationNote = isAnalysisOnlyRecommendation
     ? hasPointEstimate
       ? detail.market
-        ? "Trade edge is separate; this card shows the model's directional read."
-        : "No linked Polymarket market was available, so this is a decision read rather than an executable trade call."
+        ? "This shows the model’s estimate before comparing it with the current price."
+        : "This assessment has no linked market price."
       : detail.market
         ? "The model could not form a directional read from the available evidence yet."
         : "No linked Polymarket market was available, and the available evidence did not form a directional read yet."
@@ -516,12 +530,15 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
         ? detail.recommendation?.edge_no ?? null
         : null;
   const hasVerifiedResearchEdge =
+    detail.request.status === "complete" &&
+    !invalid &&
+    signalPrice !== null && signalPrice > 0 && signalPrice < 1 &&
     signalSide !== null &&
     signalConservativeProbability !== null &&
     signalConservativeProbability > 0.5 &&
     signalEdge !== null &&
     signalEdge > 0 &&
-    detail.latest_run?.confidence_label !== "low" &&
+    ["high", "medium"].includes(detail.latest_run?.confidence_label ?? "") &&
     detail.latest_run?.priced_in_risk_label !== "high";
   const analysisSignal: ResearchEdgeSignal = {
     status: isRunning
@@ -556,12 +573,12 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
       ? `Qualitative read: ${humanizeLabel(qualitativeLabel)}.`
       : null;
   const openAudit = (focus?: AuditFocus) => {
-    refreshDetail();
     setAuditFocus(focus ?? null);
     setIsAuditOpen(true);
   };
   const saveBefore = async () => {
     setJournalError(null);
+    setJournalBusy(true);
     try {
       const event = await saveBeforeJournal(analysisId, {
         prior_probability: Number(beforeProbability) / 100,
@@ -571,10 +588,13 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
       setJournalEvents((current) => [...current, event]);
     } catch (saveError) {
       setJournalError(saveError instanceof Error ? saveError.message : "Unable to save journal entry.");
+    } finally {
+      setJournalBusy(false);
     }
   };
   const saveAfter = async () => {
     setJournalError(null);
+    setJournalBusy(true);
     try {
       const event = await saveAfterJournal(analysisId, {
         decision: afterDecision,
@@ -587,8 +607,23 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
       setWhatChanged("");
     } catch (saveError) {
       setJournalError(saveError instanceof Error ? saveError.message : "Unable to save journal entry.");
+    } finally {
+      setJournalBusy(false);
     }
   };
+  if (isFailed && !detail.latest_run) {
+    return (
+      <div className="mx-auto max-w-3xl space-y-5">
+        <Link className="text-link" href="/history">← Back to history</Link>
+        <h1 className="page-title">{detail.presentation.headline}</h1>
+        <DataState variant="error" title={detail.presentation.thesis}
+          note={detail.request.error_message ?? "The run stopped before completion."}
+          onRetry={isRerunning ? undefined : () => void handleRerun()} retryLabel="Rerun analysis" />
+        {error && <p role="alert" className="text-sm text-ember">{error}</p>}
+        <Link className="text-link" href="/manual">Start a different analysis</Link>
+      </div>
+    );
+  }
   const matchMetadata = (detail.latest_run?.market_match_json ?? {}) as Record<string, unknown>;
   const originalClaim = typeof matchMetadata.original_claim === "string" ? matchMetadata.original_claim : detail.request.input_text;
 
@@ -605,18 +640,19 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
       />
 
       <div className="min-w-0 space-y-6 break-words">
+        {error && <DataState variant="error" title="Unable to refresh the analysis" note={error} onRetry={refreshDetail} />}
         <section id="analysis-summary" className="scroll-mt-24 border-b border-black/10 pb-5">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant={badgeVariant(detail.request.status)}>{detail.request.status}</Badge>
             {detail.request.template_selected ? (
               <Badge variant="muted">{humanizeLabel(detail.request.template_selected)}</Badge>
             ) : null}
-            {detail.latest_run?.confidence_label ? (
+            {!invalid && detail.latest_run?.confidence_label ? (
               <Badge variant={badgeVariant(detail.latest_run.confidence_label)}>
                 {humanizeLabel(detail.latest_run.confidence_label)}
               </Badge>
             ) : null}
-            {detail.latest_run?.priced_in_risk_label ? (
+            {!invalid && detail.latest_run?.priced_in_risk_label ? (
               <Badge variant={badgeVariant(detail.latest_run.priced_in_risk_label)}>
                 priced-in {humanizeLabel(detail.latest_run.priced_in_risk_label)}
               </Badge>
@@ -628,27 +664,28 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
               <Badge variant="muted">match {humanizeLabel(detail.request.market_match_confidence)}</Badge>
             ) : null}
           </div>
-          <h1 className="mt-4 max-w-5xl font-serif text-3xl leading-[1.06] text-ink sm:text-4xl">
+          <h1 className="page-title mt-4 max-w-5xl">
             {detail.presentation.headline}
           </h1>
-          <p className="mt-3 max-w-4xl text-base leading-7 text-ink/70">{detail.presentation.thesis}</p>
-          <p className="mt-2 max-w-4xl text-sm leading-6 text-ink/60">{detail.presentation.status_note}</p>
-          {detail.market && originalClaim !== detail.market.title ? (
+          <p className="mt-3 max-w-4xl text-base leading-7 text-ink/70">
+            {invalid ? "Insufficient evidence for a forecast. This run is excluded from the scoreboard." : detail.presentation.thesis}
+          </p>
+          {isRunning && <p className="mt-2 text-sm leading-6 text-slateText">{detail.presentation.status_note}</p>}
+          {detail.request.input_type === "custom_claim" && detail.market && originalClaim !== detail.market.title ? (
             <div className="mt-4 max-w-4xl rounded-lg border border-black/10 bg-white/70 p-4 text-sm leading-6 text-ink/65">
               <p><span className="font-semibold text-ink">Original claim:</span> {originalClaim}</p>
-              <p className="mt-1"><span className="font-semibold text-ink">Linked market:</span> {detail.market.title}</p>
             </div>
           ) : null}
-          {(detail.request.quality_reasons ?? []).length ? (
+          {!invalid && (detail.request.quality_reasons ?? []).length ? (
             <p className="mt-3 max-w-4xl text-sm leading-6 text-ember">
-              Run note: {(detail.request.quality_reasons ?? []).map((reason) => String(reason.code ?? "quality warning").replaceAll("_", " ")).join(" · ")}
+              {(detail.request.quality_reasons ?? []).map((reason) => String(reason.code ?? "quality warning").replaceAll("_", " ")).join(" · ")}
             </p>
           ) : null}
           <div className="mt-4 flex flex-wrap gap-4 text-sm text-ink/60">
             <span>Last updated {formatDate(lastUpdated)}</span>
             <span>Elapsed {formatElapsed(displayedStartedAt, detail.request.completed_at)}</span>
-            <span>Estimated model cost ${(detail.request.estimated_cost_usd ?? 0).toFixed(4)}</span>
-            {detail.progress.current_label ? <span>Current stage: {detail.progress.current_label}</span> : null}
+            {!isRunning && !isFailed && <span title="Estimated from recorded model calls. Separate search charges may apply.">Estimated model cost ${(detail.request.estimated_cost_usd ?? 0).toFixed(4)}</span>}
+            {detail.market && <Link href={`/markets/${encodeURIComponent(detail.market.polymarket_id)}`} className="text-link">Open market →</Link>}
           </div>
           {isRunning || isFailed ? (
             <div className="mt-4 max-w-4xl">
@@ -676,7 +713,7 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
           ) : null}
         </section>
 
-        <ResearchEdgeSignalCard signal={analysisSignal} priceLabel="Analyzed price" />
+        {signalSide && !invalid && !isRunning && !isFailed && <ResearchEdgeSignalCard signal={analysisSignal} priceLabel="Price at analysis" showLink={false} />}
 
         <Panel className="p-4 xl:hidden">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -688,7 +725,7 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
                 {isFailed ? "Stopped" : detail.progress.current_label ?? detail.request.status}
               </p>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => openAudit({ section: "scoring" })}
@@ -700,7 +737,7 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
               <button
                 type="button"
                 onClick={handleRerun}
-                disabled={isRerunning || isRunning}
+                disabled={isRerunning || isRunning || journalBusy}
                 className="secondary-action"
               >
                 {isRerunning ? "Rerunning..." : "Rerun"}
@@ -721,7 +758,7 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
           </div>
         </Panel>
 
-        <Panel className="p-5">
+        {!invalid && <Panel className="p-5">
           <div className="grid gap-5 sm:grid-cols-3">
             <div>
               <p className="section-label">{probabilityTitle}</p>
@@ -749,7 +786,7 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
                     {formatEdgePoints(detail.latest_run?.evidence_update ?? ((detail.latest_run?.p_hat ?? 0) - marketPrior))}
                   </p>
                   <p className="mt-2 text-sm leading-6 text-ink/60">
-                    Prior → retained evidence → final forecast. {edgeNote(detail.latest_run?.evidence_update ?? ((detail.latest_run?.p_hat ?? 0) - marketPrior))}
+                    {edgeNote(detail.latest_run?.evidence_update ?? ((detail.latest_run?.p_hat ?? 0) - marketPrior))}
                   </p>
                 </div>
                 <div>
@@ -783,9 +820,9 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
               </div>
             )}
           </div>
-        </Panel>
+        </Panel>}
 
-        <section className="grid gap-3 sm:grid-cols-2">
+        {!invalid && <section className="grid gap-3 sm:grid-cols-2">
           <Panel className="p-4">
             <p className="section-label">Recommendation</p>
             <p className="mt-3 text-lg font-semibold text-ink">
@@ -799,14 +836,18 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
               {humanizeLabel(detail.latest_run?.confidence_label ?? "pending")}
             </p>
           </Panel>
-        </section>
+        </section>}
 
         <Panel id="analysis-memo" className="scroll-mt-24 space-y-5 p-5">
           <div className="border-b border-black/10 pb-3">
-            <p className="section-label">Working memo</p>
-            <h2 className="mt-1.5 font-serif text-3xl text-ink">What this means</h2>
+              <h2 className="mt-1.5 text-xl">What this means</h2>
           </div>
-          {artifactStatusMap.get("brief_generation")?.available || !isRunning ? (
+          {invalid ? (
+            <div className="space-y-2 rounded-xl bg-amber-50 p-4 text-sm leading-6 text-amber-deep">
+              <p>The run found no usable external sources. The journal and calculation details are still available.</p>
+              <Link href="/settings" className="text-link">Check provider connections →</Link>
+            </div>
+          ) : artifactStatusMap.get("brief_generation")?.available || !isRunning ? (
             <p className="max-w-4xl text-base leading-7 text-ink/70">
               {detail.presentation.brief_sections.what_it_means}
             </p>
@@ -820,7 +861,7 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
           <div className="grid gap-6 lg:grid-cols-2">
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-3">
-                <h3 className="font-serif text-2xl text-ink">Why yes</h3>
+                <h3 className="text-lg">Why yes</h3>
                 {whyYes.length ? <Badge variant="yes">scored evidence</Badge> : null}
               </div>
               {whyYes.length ? (
@@ -847,7 +888,7 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
 
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-3">
-                <h3 className="font-serif text-2xl text-ink">Why no</h3>
+                <h3 className="text-lg">Why no</h3>
                 {whyNo.length ? <Badge variant="no">scored evidence</Badge> : null}
               </div>
               {whyNo.length ? (
@@ -874,7 +915,7 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
           </div>
 
           <div className="memo-rule space-y-4 pt-5">
-            <h3 className="font-serif text-2xl text-ink">Context / not scored</h3>
+            <h3 className="text-lg">Context / not scored</h3>
             {contextItems.length ? (
               <div>
                 {contextItems.map((item) => (
@@ -900,7 +941,7 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
           </div>
 
           <div className="memo-rule space-y-3 pt-5">
-            <h3 className="font-serif text-2xl text-ink">Why this could be wrong</h3>
+            <h3 className="text-lg">Why this could be wrong</h3>
             <p className="max-w-4xl text-sm leading-7 text-ink/70">
               {detail.presentation.brief_sections.caveats}
             </p>
@@ -910,7 +951,7 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
         <Panel id="analysis-social" className="scroll-mt-24 space-y-5 p-5">
           <div className="border-b border-black/10 pb-3">
             <p className="section-label">Social intelligence</p>
-            <h2 className="mt-1.5 font-serif text-3xl text-ink">Trusted accounts and narrative context</h2>
+            <h2 className="mt-1.5 text-xl">Trusted accounts and narrative context</h2>
           </div>
           {detail.social_intel_summary ? (
             <div className="space-y-5">
@@ -953,7 +994,7 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
         <Panel id="analysis-sources" className="scroll-mt-24 space-y-5 p-5">
           <div className="border-b border-black/10 pb-3">
             <p className="section-label">Sources</p>
-            <h2 className="mt-1.5 font-serif text-3xl text-ink">Source material and grounded passages</h2>
+            <h2 className="mt-1.5 text-xl">Source material and grounded passages</h2>
           </div>
 
           {nonSocialSources.length ? (
@@ -1028,11 +1069,11 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
         </Panel>
       </div>
 
-      <aside className="min-w-0 space-y-5 break-words xl:sticky xl:top-24 xl:self-start">
-        <Panel className="space-y-4 p-4">
+      <aside className="min-w-0 space-y-5 break-words">
+        {runId && !isFailed && <Panel className="space-y-4 p-4">
           <div className="border-b border-black/10 pb-3">
-            <p className="section-label">Decision journal</p>
-            <p className="mt-2 text-sm leading-6 text-ink/60">Capture your view before research, then record the decision after the immutable forecast publishes.</p>
+            <h2 className="panel-title">Decision journal</h2>
+            <p className="mt-2 text-sm leading-6 text-ink/60">Record your initial estimate and what changed after reading the evidence.</p>
           </div>
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-2">
@@ -1045,7 +1086,7 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
                 </select>
               </label>
             </div>
-            <button type="button" onClick={() => void saveBefore()} className="secondary-action w-full">Save before view</button>
+            <button type="button" disabled={journalBusy || !beforeProbability.trim() || Number(beforeProbability) < 0 || Number(beforeProbability) > 100} onClick={() => void saveBefore()} className="secondary-action w-full">Save before view</button>
             {!isRunning ? (
               <div className="space-y-2 border-t border-black/10 pt-3">
                 <div className="grid grid-cols-2 gap-2">
@@ -1056,23 +1097,34 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
                     {[1,2,3,4,5].map((value) => <option key={value} value={value}>Conviction {value}</option>)}
                   </select>
                 </div>
-                <textarea aria-label="Decision rationale" className="field-control" placeholder="Why this decision?" value={rationale} onChange={(event) => setRationale(event.target.value)} />
-                <textarea aria-label="What changed" className="field-control" placeholder="What changed after research?" value={whatChanged} onChange={(event) => setWhatChanged(event.target.value)} />
-                <button type="button" disabled={!rationale.trim()} onClick={() => void saveAfter()} className="secondary-action w-full disabled:opacity-50">Save after decision</button>
+                <textarea maxLength={4000} aria-label="Decision rationale" className="field-control" placeholder="Why this decision?" value={rationale} onChange={(event) => setRationale(event.target.value)} />
+                <textarea maxLength={4000} aria-label="What changed" className="field-control" placeholder="What changed after research?" value={whatChanged} onChange={(event) => setWhatChanged(event.target.value)} />
+                <button type="button" disabled={journalBusy || !rationale.trim()} onClick={() => void saveAfter()} className="secondary-action w-full disabled:opacity-50">Save after decision</button>
               </div>
             ) : null}
-            <p className="text-xs text-ink/50">{journalEvents.length} event{journalEvents.length === 1 ? "" : "s"} recorded</p>
+            {journalEvents.length > 0 && <details className="border-t border-line pt-3">
+              <summary className="cursor-pointer text-sm font-semibold text-brand">Saved entries ({journalEvents.length})</summary>
+              {journalEvents.slice().reverse().map((entry) => {
+                const payload = entry.payload_json;
+                return (
+                  <article key={entry.id} className="mt-3 space-y-1 break-words text-[13px] leading-5 text-slateText">
+                    <p className="text-xs">{formatDate(entry.created_at)}</p>
+                    <p className="font-semibold text-ink">
+                      {entry.event_type === "before"
+                        ? `Before · ${formatPercent(Number(payload.prior_probability))} Yes · ${humanizeLabel(String(payload.intended_action))}`
+                        : `After · ${humanizeLabel(String(payload.decision))} · ${payload.conviction}/5`}
+                    </p>
+                    {typeof payload.rationale === "string" && <p>{payload.rationale}</p>}
+                    {typeof payload.what_changed === "string" && payload.what_changed && <p>{payload.what_changed}</p>}
+                  </article>
+                );
+              })}
+            </details>}
             {journalError ? <p role="alert" className="text-xs leading-5 text-ember">{journalError}</p> : null}
           </div>
-        </Panel>
+        </Panel>}
 
-        <Panel className="space-y-4 p-4">
-          <div className="border-b border-black/10 pb-3">
-            <p className="section-label">Actions</p>
-            <p className="mt-2 text-sm leading-6 text-ink/60">
-              Open the inspector, rerun the desk, or return to the research log.
-            </p>
-          </div>
+        <Panel className="hidden space-y-4 p-4 xl:block">
           <div className="space-y-3">
             <button
               type="button"
@@ -1085,7 +1137,7 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
             <button
               type="button"
               onClick={handleRerun}
-              disabled={isRerunning || isRunning}
+              disabled={isRerunning || isRunning || journalBusy}
               className="secondary-action w-full"
             >
               {isRerunning ? "Rerunning..." : isRunning ? "Analysis running" : "Rerun analysis"}
@@ -1099,13 +1151,8 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
           </div>
         </Panel>
 
-        <Panel className="space-y-4 p-4">
-          <div className="border-b border-black/10 pb-3">
-            <p className="section-label">Jump to</p>
-            <p className="mt-2 text-sm leading-6 text-ink/60">
-              Move between the main read, evidence, and run metadata.
-            </p>
-          </div>
+        <Panel className="hidden space-y-4 p-4 xl:block">
+          <h3 className="text-sm">Jump to</h3>
           <div className="grid grid-cols-2 gap-2">
             {detailNavItems.map((item) => (
               <button
@@ -1156,8 +1203,8 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
             <p>{detail.market?.url ? "Linked to a Polymarket market." : "No linked market was used for this run."}</p>
             {detail.market ? (
               <>
-                <p>Liquidity: {detail.market.liquidity ?? "n/a"}</p>
-                <p>Spread: {detail.market.spread ?? "n/a"}</p>
+                <p>Liquidity: {compactCurrency(detail.market.liquidity)}</p>
+                <p>Spread: {formatPercent(detail.market.spread)}</p>
                 <p>Status: {detail.market.status ?? "n/a"}</p>
               </>
             ) : null}
@@ -1168,7 +1215,7 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
           <div className="border-b border-black/10 pb-3">
             <p className="section-label">Rule parse</p>
             <h3 className="mt-2 text-lg font-semibold text-ink">
-              {detail.latest_rule_parse?.template_detected ?? "Pending"}
+              {humanizeLabel(detail.latest_rule_parse?.template_detected ?? "Pending")}
             </h3>
           </div>
           {detail.latest_rule_parse ? (

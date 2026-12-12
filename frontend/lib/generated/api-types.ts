@@ -21,23 +21,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/analyses/auto-scan/run": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Trigger Auto Scan */
-        post: operations["trigger_auto_scan_api_analyses_auto_scan_run_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/analyses/manual": {
         parameters: {
             query?: never;
@@ -276,6 +259,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/markets/history/{token_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Price History */
+        get: operations["price_history_api_markets_history__token_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/markets/link-candidates": {
         parameters: {
             query?: never;
@@ -338,6 +338,26 @@ export interface paths {
         get: operations["provider_billing_api_providers_billing_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/providers/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Providers
+         * @description Read metadata only on request. Never expose keys or upstream error bodies.
+         */
+        post: operations["check_providers_api_providers_check_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -503,6 +523,8 @@ export interface components {
              * @default 0
              */
             estimated_cost_usd: number;
+            /** Forecast Yes */
+            forecast_yes?: number | null;
             /** Id */
             id: number;
             /** Input Text */
@@ -519,6 +541,8 @@ export interface components {
             market_id: number | null;
             /** Market Match Confidence */
             market_match_confidence?: string | null;
+            /** Market Prior */
+            market_prior?: number | null;
             /** Market Title */
             market_title?: string | null;
             mode: components["schemas"]["ModeEnum"];
@@ -653,11 +677,6 @@ export interface components {
             template?: components["schemas"]["TemplateKey"] | null;
             /** Yes Condition */
             yes_condition?: string | null;
-        };
-        /** AutoScanRunRequest */
-        AutoScanRunRequest: {
-            /** Note */
-            note?: string | null;
         };
         /** CalibrationBucket */
         CalibrationBucket: {
@@ -1004,6 +1023,11 @@ export interface components {
             polymarket_market_id?: string | null;
             /** Polymarket Url */
             polymarket_url?: string | null;
+            /**
+             * Skip Market Lookup
+             * @default false
+             */
+            skip_market_lookup: boolean;
             template_requested?: components["schemas"]["TemplateKey"] | null;
         };
         /** MarketLinkCandidate */
@@ -1039,6 +1063,16 @@ export interface components {
             items: components["schemas"]["MarketResponse"][];
             /** Total */
             total: number;
+        };
+        /** MarketPricePointResponse */
+        MarketPricePointResponse: {
+            /**
+             * Observed At
+             * Format: date-time
+             */
+            observed_at: string;
+            /** Price */
+            price: number;
         };
         /** MarketResponse */
         MarketResponse: {
@@ -1285,6 +1319,21 @@ export interface components {
              */
             refreshed_at: string;
         };
+        /** ProviderCheck */
+        ProviderCheck: {
+            /** Model */
+            model?: string | null;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "openai" | "grok" | "search";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "accepted" | "not_configured" | "rejected" | "unavailable" | "limited" | "model_missing";
+        };
         /** ProviderStatusResponse */
         ProviderStatusResponse: {
             /** Fred Configured */
@@ -1307,13 +1356,19 @@ export interface components {
             has_more: boolean;
             /** Items */
             items: components["schemas"]["PublicMarketResponse"][];
+            /** Next Offset */
+            next_offset?: number | null;
             /** Total */
             total: number;
         };
         /** PublicMarketResponse */
         PublicMarketResponse: {
+            /** Cached At */
+            cached_at?: string | null;
             /** Category */
             category?: string | null;
+            /** Change 24H */
+            change_24h?: number | null;
             /** Description */
             description?: string | null;
             /** Event Slug */
@@ -1359,6 +1414,8 @@ export interface components {
             yes_ask?: number | null;
             /** Yes Bid */
             yes_bid?: number | null;
+            /** Yes Token Id */
+            yes_token_id?: string | null;
         };
         /**
          * QualitativeLabelEnum
@@ -1885,6 +1942,9 @@ export interface operations {
                 limit?: number;
                 offset?: number;
                 polymarket_id?: string | null;
+                q?: string | null;
+                state?: ("active" | "complete" | "failed") | null;
+                template?: components["schemas"]["TemplateKey"] | null;
             };
             header?: never;
             path?: never;
@@ -1899,39 +1959,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnalysisListResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    trigger_auto_scan_api_analyses_auto_scan_run_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AutoScanRunRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalysisQueuedResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2364,6 +2391,39 @@ export interface operations {
             };
         };
     };
+    price_history_api_markets_history__token_id__get: {
+        parameters: {
+            query?: {
+                interval?: "1d" | "1w" | "1m" | "max";
+            };
+            header?: never;
+            path: {
+                token_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketPricePointResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     link_candidates_api_markets_link_candidates_post: {
         parameters: {
             query?: never;
@@ -2486,6 +2546,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_providers_api_providers_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderCheck"][];
                 };
             };
         };

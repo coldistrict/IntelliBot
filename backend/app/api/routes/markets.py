@@ -1,13 +1,19 @@
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
-from app.clients.polymarket_client import PolymarketClient, ResolvedMarketRecord
+from app.clients.polymarket_client import (
+    MarketFeedUnavailable,
+    PolymarketClient,
+    PriceInterval,
+    ResolvedMarketRecord,
+)
 from app.db.session import get_db_session
 from app.models import Market
 from app.schemas.market import (
     MarketListResponse,
+    MarketPricePointResponse,
     MarketLinkCandidate,
     MarketLinkCandidatesRequest,
     MarketLinkCandidatesResponse,
@@ -17,7 +23,7 @@ from app.schemas.market import (
     ResearchEdgeSignalResponse,
 )
 from app.services.market_signals import research_edge_signals_for_records
-from app.services.market_matching import assess_market_match
+from app.services.market_matching import rank_market_matches
 
 router = APIRouter(prefix="/markets")
 
@@ -52,6 +58,8 @@ def _public_market_response(
         featured=record.featured,
         is_new=record.is_new,
         research_edge_signal=signal,
+        yes_token_id=record.yes_token_id,
+        change_24h=record.change_24h,
     )
 
 
@@ -71,26 +79,19 @@ def _record_from_market(market: Market) -> ResolvedMarketRecord:
         spread=market.spread,
         expiry_at=market.expiry_at,
         status=market.status,
+        yes_token_id=market.yes_token_id,
     )
 
 
 @router.post("/link-candidates", response_model=MarketLinkCandidatesResponse)
 def link_candidates(
     payload: MarketLinkCandidatesRequest,
-    session: Session = Depends(get_db_session),
     client: PolymarketClient = Depends(get_polymarket_client),
 ) -> MarketLinkCandidatesResponse:
-    records = [_record_from_market(market) for market in session.scalars(select(Market).limit(200)).all()]
-    records.extend(client.search_markets_for_claim(payload.custom_claim, limit=10))
-    unique: dict[str, ResolvedMarketRecord] = {}
-    for record in records:
-        if record.polymarket_id and record.status != "closed":
-            unique[record.polymarket_id] = record
-    assessed = sorted(
-        ((assess_market_match(payload.custom_claim, record), record) for record in unique.values()),
-        key=lambda item: item[0].score,
-        reverse=True,
-    )[:5]
+    # Use the same live candidate pool as the analysis worker. A saved quote
+    # can be useful in history but cannot establish a current match.
+    records = client.search_markets_for_claim(payload.custom_claim, limit=10)
+    assessed = rank_market_matches(payload.custom_claim, records)[:5]
     candidates: list[MarketLinkCandidate] = []
     for index, (assessment, record) in enumerate(assessed):
         next_score = assessed[index + 1][0].score if index + 1 < len(assessed) else 0.0
@@ -122,19 +123,36 @@ def discover_markets(
     session: Session = Depends(get_db_session),
     client: PolymarketClient = Depends(get_polymarket_client),
 ) -> PublicMarketListResponse:
-    records = client.discover_markets(query=q, view=view, limit=limit, offset=offset)
+    try:
+        page = client.discover_markets(query=q, view=view, limit=limit, offset=offset)
+    except MarketFeedUnavailable as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    records = page.items
     signals = research_edge_signals_for_records(session, records)
-    has_more = not q and len(records) == limit
     return PublicMarketListResponse(
         items=[
-            _public_market_response(record, signals[record.polymarket_id])
-            for record in records
+            _public_market_response(record, signals[record.polymarket_id]) for record in records
         ],
-        # The upstream discovery feed has no real total; this counts markets
-        # enumerated through this page. has_more signals further pages.
-        total=offset + len(records),
-        has_more=has_more,
+        total=len(records),
+        has_more=page.next_offset is not None,
+        next_offset=page.next_offset,
     )
+
+
+@router.get("/history/{token_id}", response_model=list[MarketPricePointResponse])
+def price_history(
+    token_id: str = Path(pattern=r"^[0-9]{1,80}$"),
+    interval: PriceInterval = "1w",
+    client: PolymarketClient = Depends(get_polymarket_client),
+) -> list[MarketPricePointResponse]:
+    try:
+        points = client.get_price_history(token_id, interval=interval)
+    except MarketFeedUnavailable as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return [
+        MarketPricePointResponse(observed_at=point.observed_at, price=point.price)
+        for point in points
+    ]
 
 
 @router.get("/remote/{polymarket_id}", response_model=PublicMarketResponse)
@@ -146,9 +164,17 @@ def get_public_market(
     record = client.get_market_by_id(polymarket_id)
     if record is None:
         local_market = session.scalar(select(Market).where(Market.polymarket_id == polymarket_id))
-        record = _record_from_market(local_market) if local_market else None
-    if record is None:
-        raise HTTPException(status_code=404, detail="Polymarket market not found.")
+        if local_market is None:
+            raise HTTPException(
+                status_code=404, detail="No Yes/No market was available for this ID."
+            )
+        # Keep the saved snapshot readable without treating it as a current quote.
+        cached = _record_from_market(local_market)
+        cached.status = "cached"
+        signal = research_edge_signals_for_records(session, [cached])[polymarket_id]
+        response = _public_market_response(cached, signal)
+        response.cached_at = local_market.updated_at
+        return response
     signal = research_edge_signals_for_records(session, [record])[record.polymarket_id]
     return _public_market_response(record, signal)
 
@@ -161,9 +187,14 @@ def list_markets(
 ) -> MarketListResponse:
     total = session.scalar(select(func.count()).select_from(Market)) or 0
     items = session.scalars(
-        select(Market).order_by(Market.updated_at.desc(), Market.id.desc()).limit(limit).offset(offset)
+        select(Market)
+        .order_by(Market.updated_at.desc(), Market.id.desc())
+        .limit(limit)
+        .offset(offset)
     ).all()
-    return MarketListResponse(items=[MarketResponse.model_validate(item) for item in items], total=total)
+    return MarketListResponse(
+        items=[MarketResponse.model_validate(item) for item in items], total=total
+    )
 
 
 @router.get("/{market_id}", response_model=MarketResponse)

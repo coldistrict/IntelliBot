@@ -23,6 +23,7 @@ vi.mock("@/lib/api", async () => {
     ...actual,
     fetchAnalysis: vi.fn(),
     fetchAnalysisProgress: vi.fn(),
+    fetchJournal: vi.fn().mockResolvedValue({ events: [] }),
     rerunAnalysis: vi.fn(),
   };
 });
@@ -380,13 +381,14 @@ describe("AnalysisDetailClient", () => {
 
     fireEvent.click(screen.getAllByRole("button", { name: /inspect/i })[0]);
 
-    await waitFor(() => {
-      expect(fetchAnalysis).toHaveBeenCalledTimes(2);
-    });
+    expect(fetchAnalysis).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
 
     expect(screen.getByRole("dialog", { name: /how this was calculated/i })).toBeInTheDocument();
     expect(screen.getAllByText(/factor details/i)).not.toHaveLength(0);
     expect(screen.getAllByText(/source grounding/i)).not.toHaveLength(0);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("shows direct yes/no probabilities even for legacy qualitative-only runs", async () => {
@@ -779,10 +781,11 @@ describe("AnalysisDetailClient", () => {
     expect(screen.queryByText(/^Analysis Only$/i)).not.toBeInTheDocument();
   });
 
-  it("shows the model-vs-market edge for linked-market runs", async () => {
+  it.each(["clean", "invalid"])("shows model estimates only for usable linked runs (%s)", async (quality) => {
     vi.mocked(fetchAnalysis).mockResolvedValue({
       request: {
         id: 77,
+        quality_state: quality,
         mode: "manual",
         input_type: "market_id",
         input_text: "949495",
@@ -873,6 +876,13 @@ describe("AnalysisDetailClient", () => {
     } as never);
 
     render(<AnalysisDetailClient analysisId="77" />);
+    if (quality === "invalid") {
+      expect(await screen.findByText(/insufficient evidence for a forecast/i)).toBeInTheDocument();
+      expect(screen.queryByText(/edge vs market/i)).not.toBeInTheDocument();
+      expect(screen.queryByText("Recommendation")).not.toBeInTheDocument();
+      expect(screen.queryByText("58%")).not.toBeInTheDocument();
+      return;
+    }
 
     await waitFor(() => {
       expect(screen.getByText(/edge vs market/i)).toBeInTheDocument();

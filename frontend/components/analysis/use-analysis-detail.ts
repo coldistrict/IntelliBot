@@ -66,6 +66,8 @@ export function useAnalysisDetail(analysisId: string) {
   const [error, setError] = useState<string | null>(null);
   const [isRerunning, setIsRerunning] = useState(false);
   const mountedRef = useRef(true);
+  const sequence = useRef(0);
+  const polling = useRef(false);
   // Mirror of `detail` so the polling callback can read the latest value
   // without depending on it, which would reset the interval on every merge.
   const detailRef = useRef<AnalysisDetail | null>(null);
@@ -82,15 +84,16 @@ export function useAnalysisDetail(analysisId: string) {
   }, [detail]);
 
   const loadDetail = useCallback(async () => {
+    const request = ++sequence.current;
     try {
       const payload = await fetchAnalysis(analysisId);
-      if (!mountedRef.current) {
+      if (!mountedRef.current || request !== sequence.current) {
         return;
       }
       setDetail(payload);
       setError(null);
     } catch (loadError) {
-      if (!mountedRef.current) {
+      if (!mountedRef.current || request !== sequence.current) {
         return;
       }
       setError(loadError instanceof Error ? loadError.message : "Unable to load analysis.");
@@ -98,9 +101,12 @@ export function useAnalysisDetail(analysisId: string) {
   }, [analysisId]);
 
   const loadProgress = useCallback(async () => {
+    if (polling.current || document.visibilityState === "hidden") return;
+    polling.current = true;
+    const request = sequence.current;
     try {
       const payload = await fetchAnalysisProgress(analysisId);
-      if (!mountedRef.current) {
+      if (!mountedRef.current || request !== sequence.current) {
         return;
       }
 
@@ -109,25 +115,31 @@ export function useAnalysisDetail(analysisId: string) {
         ? shouldRefreshDetailForUnlockedArtifacts(currentDetail, payload)
         : false;
 
-      setDetail((current) => (current ? mergeProgressIntoDetail(current, payload) : current));
-      setError(null);
-
       if (
         payload.request.status === "complete" ||
         payload.request.status === "failed" ||
         needsDetailRefresh
       ) {
+        // Don't stop polling until the final artifacts have actually loaded.
         await loadDetail();
+      } else {
+        setDetail((current) => (current ? mergeProgressIntoDetail(current, payload) : current));
+        setError(null);
       }
     } catch (loadError) {
-      if (!mountedRef.current) {
+      if (!mountedRef.current || request !== sequence.current) {
         return;
       }
       setError(loadError instanceof Error ? loadError.message : "Unable to refresh analysis progress.");
+    } finally {
+      polling.current = false;
     }
   }, [analysisId, loadDetail]);
 
   useEffect(() => {
+    setDetail(null);
+    detailRef.current = null;
+    setError(null);
     void loadDetail();
   }, [loadDetail]);
 
@@ -151,8 +163,8 @@ export function useAnalysisDetail(analysisId: string) {
     setIsRerunning(true);
     try {
       await rerunAnalysis(analysisId);
+      setDetail(null);
       await loadDetail();
-      setError(null);
     } catch (rerunError) {
       setError(rerunError instanceof Error ? rerunError.message : "Unable to rerun analysis.");
     } finally {

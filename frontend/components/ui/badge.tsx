@@ -1,11 +1,11 @@
 import { cn } from "@/lib/utils";
 
 const variantStyles = {
-  neutral: "border border-black/10 bg-black/5 text-ink/80",
-  yes: "border border-pine/20 bg-pine/10 text-pine",
-  no: "border border-ember/20 bg-ember/10 text-ember",
-  warning: "border border-amber/25 bg-amber-soft/25 text-amber-deep",
-  muted: "border border-black/10 bg-white/70 text-ink/60",
+  neutral: "bg-slate-100 text-ink/80",
+  yes: "bg-[#e6f7f0] text-[#087657]",
+  no: "bg-red-50 text-ember",
+  warning: "bg-amber-50 text-amber-deep",
+  muted: "bg-slate-100 text-slateText",
 };
 
 const dotStyles: Partial<Record<keyof typeof variantStyles, string>> = {
@@ -25,7 +25,7 @@ export function Badge({ children, variant = "neutral", className }: BadgeProps) 
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em]",
+        "inline-flex w-fit items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium leading-4",
         variantStyles[variant],
         className,
       )}

@@ -6,7 +6,7 @@ from app.models import AnalysisRequest, AnalysisRun, FactClaim, Factor, Recommen
 from app.models.enums import StanceEnum
 from app.services.analysis_artifacts import build_artifact_statuses
 from app.services.analysis_audit import build_display_summary
-from app.services.analysis_progress import build_progress_snapshot
+from app.services.analysis_progress import build_progress_snapshot, public_failure_note
 
 
 def _humanize(value: str | None) -> str:
@@ -138,7 +138,7 @@ def build_analysis_presentation(
         thesis = display_summary
 
     if request.error_message:
-        status_note = request.error_message
+        status_note = public_failure_note(request.error_message)
     elif progress["current_note"]:
         status_note = progress["current_note"]
     elif analysis_run and analysis_run.numeric_estimate_reason:

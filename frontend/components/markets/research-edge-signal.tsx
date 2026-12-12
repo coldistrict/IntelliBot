@@ -23,10 +23,12 @@ export function ResearchEdgeSignalCard({
   signal,
   compact = false,
   priceLabel = "Live price",
+  showLink = true,
 }: {
   signal: ResearchEdgeSignal;
   compact?: boolean;
   priceLabel?: string;
+  showLink?: boolean;
 }) {
   const hasEdge = signal.status === "favorable";
   const needsAnalysis = signal.status === "analysis_needed";
@@ -35,17 +37,17 @@ export function ResearchEdgeSignalCard({
     <section
       aria-label="Research edge check"
       className={cn(
-        "rounded-lg border p-4",
+        "rounded-2xl border p-4",
         hasEdge
           ? "border-pine/25 bg-pine/[0.07]"
           : needsAnalysis
-            ? "border-black/10 bg-black/[0.025]"
-            : "border-pine/12 bg-pine/[0.025]",
+            ? "border-line bg-white"
+            : "border-line bg-white",
       )}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Badge variant={hasEdge ? "yes" : "muted"}>
-          {hasEdge ? "Research edge" : needsAnalysis ? "Research not run" : "No research edge"}
+          {hasEdge ? "Research edge" : needsAnalysis ? "Unanalyzed" : "No research edge"}
         </Badge>
         {signal.confidence ? (
           <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-ink/48">
@@ -56,10 +58,10 @@ export function ResearchEdgeSignalCard({
 
       {hasEdge && signal.side ? (
         <>
-          <p className={cn("mt-3 font-serif text-ink", compact ? "text-xl" : "text-3xl")}>
+          <p className={cn("mt-3 font-semibold text-ink", compact ? "text-base" : "text-lg")}>
             {signal.side.toUpperCase()} has verified edge
           </p>
-          <div className={cn("mt-3 grid gap-2", compact ? "grid-cols-2" : "sm:grid-cols-3")}>
+          <div className={cn("mt-3 grid gap-2", compact ? "grid-cols-2" : "grid-cols-2")}>
             <div>
               <p className="section-label">Conservative chance</p>
               <p className="mt-1 font-semibold text-ink">
@@ -81,8 +83,8 @@ export function ResearchEdgeSignalCard({
           </div>
         </>
       ) : (
-        <p className={cn("mt-3 font-serif text-ink", compact ? "text-lg" : "text-2xl")}>
-          {needsAnalysis ? "Evidence check needed" : "Price edge not verified"}
+        <p className={cn("mt-3 font-semibold text-ink", compact ? "text-base" : "text-lg")}>
+          {needsAnalysis ? "No research yet" : "Price edge not verified"}
         </p>
       )}
 
@@ -92,7 +94,7 @@ export function ResearchEdgeSignalCard({
           Checked {new Date(signal.analyzed_at).toLocaleString()}
         </p>
       ) : null}
-      {signal.analysis_id ? (
+      {showLink && signal.analysis_id ? (
         <Link
           href={`/analyses/${signal.analysis_id}`}
           className="mt-3 inline-flex text-xs font-semibold text-pine underline decoration-pine/30 underline-offset-4"

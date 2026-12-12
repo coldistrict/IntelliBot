@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { RefreshCw } from "lucide-react";
 
 import {
   CalibrationScoreboard,
@@ -159,25 +160,16 @@ export function ScoreboardClient() {
 
   return (
     <div className="space-y-6">
-      <section className="max-w-5xl space-y-4">
-        <p className="eyebrow">Scoreboard</p>
-        <h1 className="page-title">Did the desk actually call it? Track every resolved market.</h1>
-        <p className="page-intro">
-          Once an analyzed market resolves on Polymarket, the run is scored against reality: Brier
-          accuracy, direction hit rate, and the virtual P&amp;L of following every lean with $100.
-          Lower Brier is better; 0.25 is what always guessing 50/50 scores.
-        </p>
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={handleRefresh}
-            disabled={isRefreshing}
-            className="primary-action disabled:opacity-60"
-          >
-            {isRefreshing ? "Checking resolutions..." : "Check for resolutions"}
-          </button>
-          {refreshNote ? <p className="text-sm text-ink/60">{refreshNote}</p> : null}
+      <section className="flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-1.5">
+          <h1 className="page-title">Scoreboard</h1>
+          <p className="page-intro">Forecast accuracy against resolved markets and simulated results at $100 per lean.</p>
         </div>
+        <button type="button" onClick={handleRefresh} disabled={isRefreshing} className="secondary-action">
+          <RefreshCw size={16} className={isRefreshing ? "animate-spin" : ""} />
+          {isRefreshing ? "Checking resolutions…" : "Check for resolutions"}
+        </button>
+        {refreshNote && <p role="status" className="w-full text-sm text-slateText">{refreshNote}</p>}
       </section>
 
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -206,21 +198,21 @@ export function ScoreboardClient() {
             {formatPercent(summary?.direction_hit_rate)}
           </p>
           <p className="mt-1 text-sm text-ink/60">
-            {summary?.direction_calls ?? 0} directional call(s) scored
+            {summary?.direction_calls ?? 0} directional calls scored
           </p>
         </Panel>
         <Panel className="p-4">
           <p className="section-label">Virtual P&amp;L</p>
           <p
             className={cn(
-              "mt-2 font-serif text-4xl font-medium leading-none tracking-[-0.01em] lining-nums tabular-nums",
+              "mt-2 text-3xl font-semibold leading-none tracking-tight tabular-nums",
               pnlTone(summary?.total_pnl),
             )}
           >
             {!hasLoaded ? "—" : formatPnl(summary?.total_pnl ?? 0)}
           </p>
           <p className="mt-1 text-sm text-ink/60">
-            {summary?.trade_count ?? 0} virtual trade(s) · {summary?.trade_wins ?? 0} won ·{" "}
+            {summary?.trade_count ?? 0} simulated trades · {summary?.trade_wins ?? 0} won ·{" "}
             {summary?.roi_per_trade !== null && summary?.roi_per_trade !== undefined
               ? `${(summary.roi_per_trade * 100).toFixed(1)}% per trade`
               : "no trades yet"}
@@ -228,26 +220,41 @@ export function ScoreboardClient() {
         </Panel>
       </section>
 
-      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Panel className="p-4"><p className="section-label">Published forecasts</p><p className="stat-number mt-2">{summary?.published_forecasts ?? 0}</p><p className="mt-1 text-sm text-ink/60">Immutable scored attempts</p></Panel>
-        <Panel className="p-4"><p className="section-label">Distinct markets</p><p className="stat-number mt-2">{summary?.distinct_markets ?? 0}</p><p className="mt-1 text-sm text-ink/60">Unique proposition outcomes</p></Panel>
-        <Panel className="p-4"><p className="section-label">Repeated forecasts</p><p className="stat-number mt-2">{summary?.repeated_forecasts ?? 0}</p><p className="mt-1 text-sm text-ink/60">Visible, never silently overwritten</p></Panel>
-        <Panel className="p-4"><p className="section-label">Unknown / excluded</p><p className="stat-number mt-2">{summary?.unknown_forecasts ?? 0}</p><p className="mt-1 text-sm text-ink/60">Outside headline calibration</p></Panel>
-      </section>
-
-      <Panel className="p-5">
-        <div className="border-b border-black/10 pb-3">
-          <p className="section-label">Five Brier views</p>
-          <h3 className="mt-1.5 font-serif text-2xl text-ink">Model, blind read, market, and your before/after decisions</h3>
-        </div>
-        <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          <div><p className="section-label">Model · all scored</p><p className="mt-2 text-2xl font-semibold text-ink">{formatBrier(summary?.avg_model_brier)}</p><p className="mt-1 text-xs text-ink/50">{summary?.scored_runs ?? 0} forecast(s)</p></div>
-          <div><p className="section-label">Model · blind read</p><p className="mt-2 text-2xl font-semibold text-ink">{formatBrier(summary?.avg_blind_brier)}</p><p className="mt-1 text-xs text-ink/50">{summary?.blind_runs ?? 0} priced blind</p></div>
-          <div><p className="section-label">Market · head-to-head</p><p className="mt-2 text-2xl font-semibold text-ink">{formatBrier(summary?.head_to_head_market_brier)}</p><p className="mt-1 text-xs text-ink/50">{summary?.head_to_head_runs ?? 0} comparable</p></div>
-          <div><p className="section-label">You · before research</p><p className="mt-2 text-2xl font-semibold text-ink">{formatBrier(summary?.avg_user_before_brier)}</p><p className="mt-1 text-xs text-ink/50">{summary?.user_before_runs ?? 0} journaled</p></div>
-          <div><p className="section-label">You · after research</p><p className="mt-2 text-2xl font-semibold text-ink">{formatBrier(summary?.avg_user_after_brier)}</p><p className="mt-1 text-xs text-ink/50">{summary?.user_after_runs ?? 0} journaled</p></div>
-        </div>
-      </Panel>
+      {summary && (
+        <Panel className="space-y-5 p-5 sm:p-6">
+          <div>
+            <h2 className="panel-title">Brier scores</h2>
+            <p className="page-intro mt-1">Lower scores mean more accurate forecasts. Always forecasting 50% scores 0.25. Sample sizes vary by row.</p>
+          </div>
+          <div className="space-y-4">
+            {([
+              ["Model · all forecasts", summary.avg_model_brier, summary.scored_runs],
+              ["Model · blind read", summary.avg_blind_brier, summary.blind_runs],
+              ["Model · head-to-head", summary.head_to_head_model_brier, summary.head_to_head_runs],
+              ["Market · head-to-head", summary.head_to_head_market_brier, summary.head_to_head_runs],
+              ["You · before research", summary.avg_user_before_brier, summary.user_before_runs],
+              ["You · after research", summary.avg_user_after_brier, summary.user_after_runs],
+            ] as const).map(([label, score, count]) => (
+              <div key={label} className="grid grid-cols-[1fr_auto_auto] items-center gap-3 text-[13px] tabular-nums sm:grid-cols-[11rem_minmax(0,1fr)_4rem_5rem] sm:gap-5">
+                <p className="font-medium">{label}</p>
+                <div aria-hidden className="relative hidden h-2 rounded-full bg-slate-100 sm:block">
+                  <span className="absolute -top-1 left-1/4 h-4 border-l border-dashed border-slate-400" />
+                  <div className={cn("h-full rounded-full", label.startsWith("Market") ? "bg-slate-500" : label.startsWith("You") ? "bg-pine" : "bg-brand")}
+                    style={{ width: `${(score ?? 0) * 100}%` }} />
+                </div>
+                <span className="text-right font-semibold">{formatBrier(score)}</span>
+                <span className="text-right text-xs text-slateText">{count ?? 0} {count === 1 ? "run" : "runs"}</span>
+              </div>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-x-6 gap-y-2 border-t border-line pt-4 text-[13px] text-slateText">
+            <span>{summary.published_forecasts} eligible forecasts</span>
+            <span>{summary.distinct_markets} distinct markets</span>
+            <span>{summary.repeated_forecasts} repeated forecasts</span>
+            <span>{summary.unknown_forecasts} excluded or unclassified attempts</span>
+          </div>
+        </Panel>
+      )}
 
       {hasLoaded && unlinkedRuns > 0 ? (
         <Panel className="flex flex-wrap items-center justify-between gap-3 p-4">
@@ -255,8 +262,7 @@ export function ScoreboardClient() {
             <span className="font-semibold text-ink">
               {unlinkedRuns} run{unlinkedRuns === 1 ? "" : "s"} can never be scored
             </span>{" "}
-            — custom claims have no Polymarket resolution source. Analyze from the Market Browser
-            to link runs to a real market.
+            because they have no linked market.
           </p>
           <Link href="/markets" className="secondary-action shrink-0">
             Browse markets
@@ -282,8 +288,8 @@ export function ScoreboardClient() {
           <Panel className="p-5">
             <div className="border-b border-black/10 pb-3">
               <p className="section-label">Calibration</p>
-              <h3 className="mt-1.5 font-serif text-2xl text-ink">
-                When the desk says 70%, does it happen 70% of the time?
+              <h3 className="panel-title mt-1.5">
+                Forecasts and actual outcomes
               </h3>
             </div>
             <div className="overflow-x-auto">
@@ -330,7 +336,7 @@ export function ScoreboardClient() {
           <Panel className="p-5">
             <div className="border-b border-black/10 pb-3">
               <p className="section-label">Resolved runs</p>
-              <h3 className="mt-1.5 font-serif text-2xl text-ink">Every scored call</h3>
+              <h3 className="panel-title mt-1.5">Every scored call</h3>
             </div>
             <div className="overflow-x-auto">
               <table className="data-table mt-2 min-w-[56rem]">
@@ -400,8 +406,8 @@ export function ScoreboardClient() {
         <Panel className="p-5">
           <div className="border-b border-black/10 pb-3">
             <p className="section-label">Awaiting resolution</p>
-            <h3 className="mt-1.5 font-serif text-2xl text-ink">
-              Open calls that will be scored later
+            <h3 className="panel-title mt-1.5">
+              Pending forecasts
             </h3>
           </div>
           <div className="divide-y divide-black/5">

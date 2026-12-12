@@ -2,316 +2,139 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-
-import {
-  AnalysisSummary,
-  createManualAnalysis,
-  fetchAnalyses,
-  fetchPublicMarket,
-  PublicMarket,
-} from "@/lib/api";
+import { useCallback, useState } from "react";
+import { ArrowLeft, ArrowUpRight, FileText, History, RefreshCw, Sparkles } from "lucide-react";
+import { createManualAnalysis, fetchAnalyses, fetchPublicMarket } from "@/lib/api";
+import { useResource } from "@/lib/use-resource";
 import { Badge } from "@/components/ui/badge";
+import { DataState } from "@/components/ui/data-state";
 import { Panel } from "@/components/ui/panel";
-import {
-  formatCurrency,
-  formatDate,
-  formatPercent,
-  marketNoMidpoint,
-  marketYesMidpoint,
-} from "@/components/markets/market-format";
-import {
-  calculateHighChanceReturn,
-  DEFAULT_RETURN_SETTINGS,
-  ReturnSettings,
-} from "@/components/markets/high-chance-return";
-import { HighChanceReturnCard } from "@/components/markets/high-chance-return-card";
-import { ResearchEdgeSignalCard } from "@/components/markets/research-edge-signal";
-
-type MarketDetailClientProps = {
-  polymarketId: string;
-  initialReturnSettings?: ReturnSettings;
-};
-
-function statusVariant(status: string | null | undefined) {
-  if (status === "active") {
-    return "yes" as const;
-  }
-  if (status === "closed") {
-    return "no" as const;
-  }
-  return "muted" as const;
-}
+import { compactCurrency, formatDate, formatPercent, marketNoMidpoint } from "./market-format";
+import { calculateHighChanceReturn, DEFAULT_RETURN_SETTINGS, ReturnSettings } from "./high-chance-return";
+import { HighChanceReturnCard } from "./high-chance-return-card";
+import { ResearchEdgeSignalCard } from "./research-edge-signal";
+import { MarketImage, SaveMarket, useSavedMarkets } from "./market-tools";
+import { PriceChart } from "./price-chart";
 
 export function MarketDetailClient({
-  polymarketId,
-  initialReturnSettings = DEFAULT_RETURN_SETTINGS,
-}: MarketDetailClientProps) {
+  polymarketId, initialReturnSettings = DEFAULT_RETURN_SETTINGS,
+}: { polymarketId: string; initialReturnSettings?: ReturnSettings }) {
   const router = useRouter();
-  const [market, setMarket] = useState<PublicMarket | null>(null);
-  const [priorAnalyses, setPriorAnalyses] = useState<AnalysisSummary[]>([]);
-  const [priorAnalysesFailed, setPriorAnalysesFailed] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const bookmarks = useSavedMarkets();
+  const [starting, setStarting] = useState(false);
+  const [actionError, setActionError] = useState<string>();
+  const load = useCallback(() => fetchPublicMarket(polymarketId), [polymarketId]);
+  const prior = useCallback(() => fetchAnalyses({ polymarket_id: polymarketId, limit: 5 }), [polymarketId]);
+  const { data: market, error, loading, refresh, updated } = useResource(load, 60_000);
+  const history = useResource(prior, 60_000);
+  const runs = history.data?.items ?? [];
+  const running = runs.find((run) => run.status === "running" || run.status === "queued");
 
-  useEffect(() => {
-    let cancelled = false;
-    setIsLoading(true);
-    setError(null);
-    setPriorAnalyses([]);
-    setPriorAnalysesFailed(false);
-
-    fetchPublicMarket(polymarketId)
-      .then((payload) => {
-        if (!cancelled) {
-          setMarket(payload);
-        }
-      })
-      .catch((loadError) => {
-        if (!cancelled) {
-          setError(loadError instanceof Error ? loadError.message : "Could not load market.");
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setIsLoading(false);
-        }
-      });
-
-    fetchAnalyses({ polymarket_id: polymarketId, limit: 5 })
-      .then((payload) => {
-        if (!cancelled) {
-          setPriorAnalyses(payload.items);
-        }
-      })
-      .catch(() => {
-        // Prior-run links are supplementary; show a quiet notice instead of
-        // silently pretending the market was never analyzed.
-        if (!cancelled) {
-          setPriorAnalysesFailed(true);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [polymarketId]);
-
-  async function handleAnalyze() {
-    if (!market) {
-      return;
-    }
-    setIsAnalyzing(true);
-    setError(null);
+  async function analyze() {
+    setStarting(true);
+    setActionError(undefined);
     try {
-      const result = await createManualAnalysis({
-        include_premium: false,
-        polymarket_market_id: market.polymarket_id,
-      });
+      const result = await createManualAnalysis({ include_premium: false, polymarket_market_id: polymarketId });
       router.push(`/analyses/${result.request.id}`);
-    } catch (analysisError) {
-      setError(
-        analysisError instanceof Error
-          ? analysisError.message
-          : "Could not start analysis for this market.",
-      );
-      setIsAnalyzing(false);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not start analysis.");
+      setStarting(false);
     }
   }
 
-  if (isLoading) {
+  const back = <Link href="/markets" className="text-link"><ArrowLeft size={15} />Back to markets</Link>;
+  if (!market || error) {
     return (
-      <Panel className="space-y-4 p-5 animate-pulse">
-        <div className="h-4 w-32 rounded-full bg-black/10" />
-        <div className="h-10 max-w-3xl rounded-lg bg-black/10" />
-        <div className="grid gap-3 md:grid-cols-4">
-          <div className="h-24 rounded-lg bg-black/10" />
-          <div className="h-24 rounded-lg bg-black/10" />
-          <div className="h-24 rounded-lg bg-black/10" />
-          <div className="h-24 rounded-lg bg-black/10" />
-        </div>
-      </Panel>
-    );
-  }
-
-  if (!market) {
-    return (
-      <div className="space-y-4">
-        <Link href="/markets" className="secondary-action">
-          Back to markets
-        </Link>
-        <div className="rounded-lg border border-ember/20 bg-ember/10 px-5 py-4 text-sm leading-7 text-ember">
-          {error ?? "Market not found."}
-        </div>
+      <div className="space-y-5">
+        {back}
+        {error ? <DataState variant="error" title="Market unavailable" note={error} onRetry={refresh} />
+          : <Panel><DataState variant="loading" note="Loading market…" /></Panel>}
       </div>
     );
   }
-
-  const yesMidpoint = marketYesMidpoint(market);
-  const noMidpoint = marketNoMidpoint(market);
-  const isClosed = market.status === "closed";
-  const resolutionText =
-    market.rules_text || market.description || "No resolution text was returned for this market.";
-  const contextText =
-    market.description && market.description !== resolutionText
-      ? market.description
-      : "Resolution details are shown in the rules panel.";
-  const highChanceReturn = calculateHighChanceReturn(market, initialReturnSettings);
-
+  const cached = Boolean(market.cached_at);
+  const ended = market.expiry_at && new Date(market.expiry_at).getTime() <= Date.now();
+  const open = !cached && !ended && market.status === "active";
+  const resolved = market.description ?? market.rules_text;
   return (
-    <div className="space-y-6">
-      <section className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_22rem]">
-        <div className="space-y-4">
-          <Link href="/markets" className="secondary-action">
-            Back to markets
-          </Link>
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant={statusVariant(market.status)}>{market.status ?? "market"}</Badge>
-            {market.category ? <Badge variant="muted">{market.category}</Badge> : null}
-            {market.featured ? <Badge variant="warning">featured</Badge> : null}
-          </div>
-          <h1 className="page-title">{market.title}</h1>
-          {market.event_title ? (
-            <p className="page-intro">{market.event_title}</p>
-          ) : null}
+    <div className="space-y-5">
+      <div className="flex items-center justify-between">
+        {back}
+        <div className="flex items-center gap-2 text-xs text-slateText">
+          {updated && !cached && <span>Updated {updated.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})}</span>}
+          <button type="button" aria-label="Refresh market" className="icon-button" onClick={refresh} disabled={loading}><RefreshCw size={15} className={loading ? "animate-spin" : ""} /></button>
         </div>
-
-        <Panel className="space-y-4 p-5">
-          <p className="section-label">Action</p>
-          <button
-            type="button"
-            onClick={handleAnalyze}
-            disabled={isAnalyzing || isClosed}
-            className="primary-action w-full"
-          >
-            {isClosed ? "Market closed" : isAnalyzing ? "Starting analysis..." : "Analyze this market"}
-          </button>
-          {market.url ? (
-            <Link
-              href={market.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="secondary-action w-full"
-            >
-              Open on Polymarket
-            </Link>
-          ) : null}
-          {priorAnalyses.length ? (
-            <div className="border-t border-black/10 pt-4">
-              <p className="section-label">Already analyzed</p>
-              <p className="mt-1 text-sm leading-6 text-ink/60">
-                The desk has {priorAnalyses.length === 1 ? "a memo" : "memos"} for this market —
-                open one before starting a duplicate run.
-              </p>
-              <div className="mt-2">
-                {priorAnalyses.map((item) => (
-                  <Link
-                    key={item.id}
-                    href={`/analyses/${item.id}`}
-                    className="flex items-center justify-between gap-3 border-b border-black/5 py-2 text-sm transition last:border-b-0 hover:text-pine"
-                  >
-                    <span className="font-semibold">
-                      {new Date(item.updated_at).toLocaleDateString(undefined, {
-                        year: "numeric",
-                        month: "short",
-                        day: "numeric",
-                      })}
-                    </span>
-                    <Badge variant={item.status === "complete" ? "yes" : item.status === "failed" ? "no" : "warning"}>
-                      {item.status}
-                    </Badge>
-                  </Link>
-                ))}
+      </div>
+      {cached && <p role="status" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-deep">The live feed is unavailable. Showing a saved snapshot from {formatDate(market.cached_at)}.</p>}
+      <div className="flex items-center gap-3 sm:gap-4">
+        <MarketImage market={market} className="size-12 rounded-xl sm:size-14" />
+        <div className="min-w-0 flex-1">
+          <div className="mb-1.5 flex items-center gap-2 text-xs text-slateText">
+            <Badge variant={open ? "yes" : "muted"}>{cached ? "Saved snapshot" : open ? "Open" : "Closed"}</Badge>
+            {market.category}
+          </div>
+          <h1 className="page-title break-words">{market.title}</h1>
+        </div>
+        <SaveMarket list={bookmarks} market={market} />
+      </div>
+      {bookmarks.error && <p role="alert" className="text-sm text-ember">Browser storage is unavailable.</p>}
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.8fr)_minmax(300px,1fr)]">
+        <div className="contents lg:block lg:min-w-0 lg:space-y-5">
+          <Panel className="flex flex-col gap-6 p-4 sm:p-6">
+            <PriceChart market={market} refreshKey={updated?.getTime()} />
+            <dl className="grid grid-cols-2 gap-4 border-t border-line pt-5 sm:grid-cols-4">
+              {[
+                ["No midpoint", formatPercent(marketNoMidpoint(market))],
+                ["24h volume", compactCurrency(market.volume_24h)],
+                ["Liquidity", compactCurrency(market.liquidity)],
+                ["Ends", formatDate(market.expiry_at)],
+              ].map(([label, value]) => (
+                <div key={label}><dt className="section-label">{label}</dt><dd className="mt-1 text-sm font-semibold">{value}</dd></div>
+              ))}
+            </dl>
+          </Panel>
+          <Panel className="order-last space-y-4 p-5 sm:p-6 lg:order-none">
+            <h2 className="panel-title flex items-center gap-2"><FileText size={18} className="text-brand" />Resolution rules</h2>
+            <p className="whitespace-pre-wrap break-words text-sm leading-7 text-ink/80">{resolved || "No resolution rules were returned for this market."}</p>
+            {market.rules_text && market.rules_text !== resolved &&
+              <p className="break-words text-sm leading-6 text-slateText">{market.rules_text}</p>}
+            {market.url && <a className="text-link" href={market.url} rel="noopener noreferrer" target="_blank">
+              Open on Polymarket <ArrowUpRight size={15} /></a>}
+          </Panel>
+        </div>
+        <aside className="min-w-0 space-y-5">
+          <Panel className="space-y-4 p-5">
+            <h2 className="panel-title">Market prices</h2>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-xl bg-emerald-50 p-3 text-pine">
+                <p className="text-xs font-medium">Yes ask</p><p className="mt-1 text-xl font-semibold">{formatPercent(market.yes_ask)}</p>
+              </div>
+              <div className="rounded-xl bg-rose-50 p-3 text-ember">
+                <p className="text-xs font-medium">No ask</p><p className="mt-1 text-xl font-semibold">{formatPercent(market.no_ask)}</p>
               </div>
             </div>
-          ) : null}
-          {priorAnalysesFailed ? (
-            <div className="border-t border-black/10 pt-4">
-              <p className="text-sm leading-6 text-ink/60" role="status">
-                Prior research for this market could not be loaded, so existing memos may
-                not be listed here.
-              </p>
-            </div>
-          ) : null}
-        </Panel>
-      </section>
-
-      {error ? (
-        <div className="rounded-lg border border-ember/20 bg-ember/10 px-5 py-4 text-sm leading-7 text-ember">
-          {error}
-        </div>
-      ) : null}
-
-      <section className="grid gap-4 xl:grid-cols-2">
-        <HighChanceReturnCard result={highChanceReturn} settings={initialReturnSettings} />
-        <ResearchEdgeSignalCard signal={market.research_edge_signal} />
-      </section>
-
-      <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-        <Panel className="border-pine/20 bg-pine/5 p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-pine/80">
-            Yes price
-          </p>
-          <p className="mt-2 text-2xl font-semibold tabular-nums text-pine">
-            {formatPercent(yesMidpoint)}
-          </p>
-        </Panel>
-        <Panel className="border-ember/20 bg-ember/5 p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ember/80">
-            No price
-          </p>
-          <p className="mt-2 text-2xl font-semibold tabular-nums text-ember">
-            {formatPercent(noMidpoint)}
-          </p>
-        </Panel>
-        <Panel className="p-4">
-          <p className="section-label">Liquidity</p>
-          <p className="mt-2 text-2xl font-semibold tabular-nums text-ink">
-            {formatCurrency(market.liquidity)}
-          </p>
-        </Panel>
-        <Panel className="p-4">
-          <p className="section-label">24h volume</p>
-          <p className="mt-2 text-2xl font-semibold tabular-nums text-ink">
-            {formatCurrency(market.volume_24h)}
-          </p>
-        </Panel>
-        <Panel className="p-4">
-          <p className="section-label">Ends</p>
-          <p className="mt-2 text-2xl font-semibold text-ink">{formatDate(market.expiry_at)}</p>
-        </Panel>
-      </section>
-
-      <section className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
-        <Panel className="space-y-4 p-5">
-          <div className="border-b border-black/10 pb-3">
-            <p className="section-label">Resolution</p>
-            <h3 className="mt-1.5 font-serif text-2xl text-ink">Rules</h3>
-          </div>
-          <p className="whitespace-pre-wrap break-words text-sm leading-7 text-ink/70">
-            {resolutionText}
-          </p>
-        </Panel>
-
-        <Panel className="space-y-4 p-5">
-          <div className="border-b border-black/10 pb-3">
-            <p className="section-label">Market</p>
-            <h3 className="mt-1.5 font-serif text-2xl text-ink">Context</h3>
-          </div>
-          <div className="space-y-3 break-words text-sm leading-7 text-ink/70">
-            <p>{contextText}</p>
-            <p>
-              <span className="font-semibold text-ink">Spread:</span>{" "}
-              {formatPercent(market.spread)}
-            </p>
-            <p>
-              <span className="font-semibold text-ink">Polymarket ID:</span>{" "}
-              {market.polymarket_id}
-            </p>
-          </div>
-        </Panel>
-      </section>
+            <div className="flex flex-wrap justify-between gap-2 text-xs text-slateText"><span>Spread {formatPercent(market.spread)}</span><span>Market ID {market.polymarket_id}</span></div>
+            {running ? <Link href={`/analyses/${running.id}`} className="primary-action w-full">Open active analysis</Link> :
+              <button type="button" onClick={() => void analyze()} className="primary-action w-full" disabled={!open || starting || (history.loading && !history.data)}>
+                <Sparkles size={16} />{cached ? "Live prices unavailable" : !open ? "Market closed" : starting ? "Starting…" : "Analyze this market"}
+              </button>}
+            {open && !running && <p className="text-xs leading-5 text-slateText">Running an analysis may incur provider charges.</p>}
+            {actionError && <p role="alert" className="text-sm text-ember">{actionError}</p>}
+            {history.error && <p role="status" className="text-sm text-slateText">Prior research for this market could not be loaded.</p>}
+            {runs.length > 0 && <div className="border-t border-line pt-4">
+              <h3 className="flex items-center gap-2 text-sm"><History size={16} />Already analyzed</h3>
+              {runs.map((item) => (
+                <Link key={item.id} href={`/analyses/${item.id}`} className="mt-3 flex items-center justify-between gap-2 text-sm hover:text-brand">
+                  {formatDate(item.updated_at)}
+                  <Badge variant={item.status === "complete" ? "yes" : item.status === "failed" ? "no" : "warning"}>{item.status}</Badge>
+                </Link>
+              ))}
+            </div>}
+          </Panel>
+          {!cached && <ResearchEdgeSignalCard signal={market.research_edge_signal} />}
+          {open && <HighChanceReturnCard result={calculateHighChanceReturn(market, initialReturnSettings)} settings={initialReturnSettings} />}
+        </aside>
+      </div>
     </div>
   );
 }

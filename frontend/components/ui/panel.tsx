@@ -10,7 +10,7 @@ export function Panel({ children, className, ...sectionProps }: PanelProps) {
     <section
       {...sectionProps}
       className={cn(
-        "min-w-0 rounded-xl border border-black/[0.08] bg-white p-6 shadow-panel",
+        "min-w-0 rounded-2xl border border-line bg-white p-6 shadow-panel",
         className,
       )}
     >

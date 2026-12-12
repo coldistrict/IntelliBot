@@ -128,6 +128,7 @@ class XAIResponsesClient:
             },
         }
         started_at = perf_counter()
+        response_payload = None
         try:
             response_payload = self._post_json("/responses", payload)
             content = self._extract_output_text(response_payload)
@@ -143,6 +144,7 @@ class XAIResponsesClient:
                     result_mode=ExecutionResultModeEnum.FAILED,
                     started_at=started_at,
                     error=exc,
+                    response_payload=response_payload,
                     detail={"tools_path": bool(tools)},
                 )
             except Exception:

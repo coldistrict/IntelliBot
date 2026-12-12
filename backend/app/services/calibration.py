@@ -5,7 +5,7 @@ from collections import defaultdict
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.models import AnalysisRun, Market, PublishedForecast
 from app.models.enums import JournalEventTypeEnum, RecommendationLabelEnum, RunQualityEnum
@@ -28,6 +28,7 @@ def build_scoreboard(session: Session) -> CalibrationScoreboardResponse:
     rows = session.execute(
         select(PublishedForecast, AnalysisRun, Market)
         .join(AnalysisRun, PublishedForecast.analysis_run_id == AnalysisRun.id)
+        .options(selectinload(AnalysisRun.journal_events))
         .outerjoin(Market, PublishedForecast.market_id == Market.id)
         .where(PublishedForecast.quality_state.in_([RunQualityEnum.CLEAN, RunQualityEnum.WARNING]))
         .order_by(PublishedForecast.id.desc())
@@ -49,13 +50,15 @@ def build_scoreboard(session: Session) -> CalibrationScoreboardResponse:
                     analysis_request_id=run.request_id,
                     analysis_run_id=run.id,
                     title=market.title,
-                    p_hat=run.p_hat,
+                    p_hat=forecast.p_hat,
                     recommendation_label=run.recommendation_label,
                     market_expiry_at=market.expiry_at,
                     is_repeat=forecast.is_repeat,
                     quality_state=forecast.quality_state,
                     expired_unresolved=bool(
-                        market.expiry_at and market.expiry_at < datetime.now(UTC)
+                        market.expiry_at
+                        and (market.expiry_at if market.expiry_at.tzinfo else market.expiry_at.replace(tzinfo=UTC))
+                        < datetime.now(UTC)
                     ),
                 )
             )

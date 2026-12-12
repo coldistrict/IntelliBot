@@ -22,7 +22,7 @@ from app.models.enums import (
     SourceKindEnum,
     StanceEnum,
 )
-from app.services.analysis_progress import build_progress_snapshot
+from app.services.analysis_progress import build_progress_snapshot, public_failure_note
 from app.services.deadline_policy import deadline_uncertainty_adjustment
 from app.services.analysis_scoring import (
     BASE_UNCERTAINTY,
@@ -86,9 +86,9 @@ def build_display_summary(
         if progress["current_label"]:
             return (
                 f"Analysis stopped during {progress['current_label'].lower()}. "
-                f"{request.error_message or 'Review the failure details and rerun when ready.'}"
+                f"{public_failure_note(request.error_message) or 'Review the failure details and rerun when ready.'}"
             )
-        return request.error_message or "The analysis failed before it could finish."
+        return public_failure_note(request.error_message) or "The analysis failed before it could finish."
 
     if request.status.value == "queued":
         return "The analysis is queued and will start building the research brief shortly."

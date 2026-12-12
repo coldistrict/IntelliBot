@@ -1,14 +1,15 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+from typing import Literal
+
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.db.session import get_db_session
-from app.models import AnalysisRequest, AnalysisRun, JournalEvent, Market, Review, RuleParse
+from app.models import AnalysisRequest, AnalysisRun, ExecutionEvent, JournalEvent, Market, Review, RuleParse
 from app.models.enums import (
-    InputTypeEnum,
     JournalEventTypeEnum,
     ModeEnum,
     RequestStatusEnum,
@@ -29,7 +30,6 @@ from app.schemas.analysis import (
     AnalysisRequestSummary,
     ExecutionEventResponse,
     ExecutionTotalsResponse,
-    AutoScanRunRequest,
     DocumentResponse,
     FactorResponse,
     FactClaimResponse,
@@ -54,7 +54,7 @@ from app.services.analysis_audit import build_analysis_audit, build_display_summ
 from app.services.analysis_dispatch import AnalysisDispatcher, get_analysis_dispatcher, reset_request_to_queue
 from app.services.analysis_presentation import build_analysis_presentation
 from app.services.analysis_pipeline import AnalysisProcessor, get_analysis_processor
-from app.services.analysis_progress import build_progress_snapshot, initial_progress_payload
+from app.services.analysis_progress import build_progress_snapshot, initial_progress_payload, public_failure_note
 from app.services.analysis_social_trust import social_metadata_is_trusted
 
 router = APIRouter(prefix="/analyses")
@@ -128,11 +128,14 @@ def _build_summary(request: AnalysisRequest) -> AnalysisRequestSummary:
 
     return AnalysisRequestSummary.model_validate(request).model_copy(
         update={
+            "error_message": public_failure_note(request.error_message),
             "market_title": request.market.title if request.market else None,
             "latest_recommendation_label": (
                 active_run.recommendation_label if active_run else None
             ),
             "latest_confidence_label": active_run.confidence_label if active_run else None,
+            "forecast_yes": active_run.p_hat if active_run else None,
+            "market_prior": active_run.market_mid_prob if active_run else None,
             "review_count": review_count,
             "progress_percent": progress["percent_complete"],
             "current_stage_label": progress["current_label"],
@@ -159,6 +162,7 @@ def _manual_input_payload(submission: ManualAnalysisCreateRequest) -> dict:
         "custom_claim": submission.custom_claim,
         "deadline_text": submission.deadline_text,
         "include_premium": submission.include_premium,
+        "skip_market_lookup": submission.skip_market_lookup,
         "include_live_x_intelligence": submission.include_live_x_intelligence,
         "confirmed_polymarket_market_id": submission.confirmed_polymarket_market_id,
     }
@@ -169,8 +173,8 @@ def _find_linked_market(session: Session, submission: ManualAnalysisCreateReques
         return session.scalar(
             select(Market).where(Market.polymarket_id == submission.polymarket_market_id)
         )
-    if submission.polymarket_url:
-        return session.scalar(select(Market).where(Market.url == str(submission.polymarket_url)))
+    # An event URL can cover multiple outcomes. Let the live resolver
+    # disambiguate it instead of choosing the first historical match.
     return None
 
 
@@ -243,28 +247,12 @@ def create_manual_analysis(
     )
 
 
-@router.post("/auto-scan/run", response_model=AnalysisQueuedResponse, status_code=status.HTTP_202_ACCEPTED)
-def trigger_auto_scan(
-    payload: AutoScanRunRequest,
-    processor: AnalysisProcessor = Depends(get_analysis_processor),
-    dispatcher: AnalysisDispatcher = Depends(get_analysis_dispatcher),
-    session: Session = Depends(get_db_session),
-) -> AnalysisQueuedResponse:
-    request = AnalysisRequest(
-        mode=ModeEnum.AUTO,
-        input_type=InputTypeEnum.CUSTOM_CLAIM,
-        input_text="AUTO_SCAN_TRIGGER",
-        input_payload={"trigger": "manual_api", "note": payload.note},
-        progress_json=initial_progress_payload(),
-        template_requested=TemplateKey.OFFICIAL_EVENT,
-        status=RequestStatusEnum.QUEUED,
-        current_stage="queued",
-    )
-    return _queue_request(
-        session=session,
-        request=request,
-        processor=processor,
-        dispatcher=dispatcher,
+@router.post("/auto-scan/run", include_in_schema=False)
+def retired_auto_scan() -> None:
+    # Older clients submitted a placeholder as a real, billable research claim.
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="Auto-scan was retired. Select a market or submit a claim to /api/analyses/manual.",
     )
 
 
@@ -273,34 +261,51 @@ def list_analyses(
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     polymarket_id: str | None = Query(default=None, max_length=255),
+    q: str | None = Query(default=None, max_length=200),
+    state: Literal["active", "complete", "failed"] | None = None,
+    template: TemplateKey | None = None,
     session: Session = Depends(get_db_session),
 ) -> AnalysisListResponse:
-    count_query = select(func.count()).select_from(AnalysisRequest)
+    filters = []
+    if polymarket_id:
+        filters.append(AnalysisRequest.market.has(Market.polymarket_id == polymarket_id))
+    if template:
+        filters.append(AnalysisRequest.template_selected == template)
+    if q and q.strip():
+        term = q.strip().lower()
+        filters.append(or_(
+            func.lower(AnalysisRequest.input_text).contains(term, autoescape=True),
+            AnalysisRequest.market.has(func.lower(Market.title).contains(term, autoescape=True)),
+            AnalysisRequest.analysis_runs.any(
+                func.lower(AnalysisRun.final_summary).contains(term, autoescape=True)
+            ),
+        ))
+
+    # Counts are scoped to the search and template, so switching tabs preserves
+    # their meaning even when only a single page of rows has been fetched.
+    status_query = (
+        select(AnalysisRequest.status, func.count())
+        .where(*filters)
+        .group_by(AnalysisRequest.status)
+    )
+    status_counts = {key.value: count for key, count in session.execute(status_query)}
+    if state:
+        statuses = ACTIVE_REQUEST_STATUSES if state == "active" else {RequestStatusEnum(state)}
+        filters.append(AnalysisRequest.status.in_(statuses))
+        total = sum(status_counts.get(key.value, 0) for key in statuses)
+    else:
+        total = sum(status_counts.values())
     items_query = (
         select(AnalysisRequest)
+        .where(*filters)
         .options(
             selectinload(AnalysisRequest.analysis_runs).selectinload(AnalysisRun.reviews),
-            selectinload(AnalysisRequest.analysis_runs).selectinload(AnalysisRun.execution_events),
+            selectinload(AnalysisRequest.analysis_runs).selectinload(AnalysisRun.execution_events).load_only(ExecutionEvent.estimated_cost_usd),
             selectinload(AnalysisRequest.analysis_runs).selectinload(AnalysisRun.journal_events),
             selectinload(AnalysisRequest.market),
         )
         .order_by(AnalysisRequest.created_at.desc(), AnalysisRequest.id.desc())
     )
-    if polymarket_id is not None:
-        market_filter = (
-            AnalysisRequest.market_id == Market.id,
-            Market.polymarket_id == polymarket_id,
-        )
-        count_query = count_query.join(Market, market_filter[0]).where(market_filter[1])
-        items_query = items_query.join(Market, market_filter[0]).where(market_filter[1])
-
-    total = session.scalar(count_query) or 0
-    status_query = select(AnalysisRequest.status, func.count()).group_by(AnalysisRequest.status)
-    if polymarket_id is not None:
-        status_query = status_query.join(Market, AnalysisRequest.market_id == Market.id).where(
-            Market.polymarket_id == polymarket_id
-        )
-    status_counts = {status.value: count for status, count in session.execute(status_query).all()}
     items = session.scalars(items_query.limit(limit).offset(offset)).all()
     return AnalysisListResponse(
         items=[_build_summary(item) for item in items],
@@ -495,8 +500,19 @@ def get_analysis_ledger(
     )
     if request is None:
         raise HTTPException(status_code=404, detail="Analysis request not found.")
-    run = _current_run(request) or _latest_run(request)
-    events = sorted(run.execution_events, key=lambda event: (event.created_at, event.id)) if run else []
+    run = _current_run(request)
+    if run:
+        events = sorted(run.execution_events, key=lambda event: (event.created_at, event.id))
+    elif request.started_at:
+        events = list(session.scalars(
+            select(ExecutionEvent).where(
+                ExecutionEvent.request_id == analysis_id,
+                ExecutionEvent.analysis_run_id.is_(None),
+                ExecutionEvent.created_at >= request.started_at,
+            ).order_by(ExecutionEvent.created_at, ExecutionEvent.id)
+        ))
+    else:
+        events = []
     stages = [event for event in events if event.event_kind == "stage"]
     calls = [event for event in events if event.event_kind != "stage"]
     return AnalysisLedgerResponse(
@@ -523,7 +539,7 @@ def _request_for_journal(session: Session, analysis_id: int) -> tuple[AnalysisRe
     )
     if request is None:
         raise HTTPException(status_code=404, detail="Analysis request not found.")
-    run = _current_run(request) or _latest_run(request)
+    run = _current_run(request)
     if run is None:
         raise HTTPException(status_code=409, detail="Analysis run has not started yet.")
     return request, run

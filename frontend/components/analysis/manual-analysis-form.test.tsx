@@ -1,75 +1,83 @@
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
-
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ManualAnalysisForm } from "@/components/analysis/manual-analysis-form";
-import { createManualAnalysis } from "@/lib/api";
+import { createManualAnalysis, fetchMarketLinkCandidates } from "@/lib/api";
 
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({
-    push: vi.fn(),
-  }),
-}));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("@/lib/api", () => ({ createManualAnalysis: vi.fn(), fetchMarketLinkCandidates: vi.fn() }));
 
-vi.mock("@/lib/api", async () => {
-  const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
-  return {
-    ...actual,
-    createManualAnalysis: vi.fn(),
-  };
-});
+const result = {
+  auto_link: true,
+  candidates: [{ market_id: "1", title: "Prior candidate", confidence: "high", score: 0.9, margin: 0.5, reason_codes: [] }],
+};
+const enter = (value: string) => fireEvent.change(screen.getByLabelText("Primary input"), { target: { value } });
+const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 
 describe("ManualAnalysisForm", () => {
-  it("shows the live X intelligence toggle and compact manual setup guidance", () => {
-    render(<ManualAnalysisForm />);
-
-    expect(screen.getByRole("heading", { name: /compose the research run, then let the memo build itself/i })).toBeInTheDocument();
-    expect(screen.getByLabelText(/include live x intelligence/i)).toBeChecked();
-    expect(screen.getAllByText(/what happens next/i).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/tips for stronger inputs/i).length).toBeGreaterThan(0);
-    expect(
-      screen.getByText(/let grok handle live x discovery instead of hand-curating posts/i),
-    ).toBeInTheDocument();
-  });
-
-  it("keeps the explanatory copy behind a disclosure and preserves defaults", () => {
-    render(<ManualAnalysisForm />);
-
-    const disclosure = screen
-      .getByText(/what happens next & tips for stronger inputs/i)
-      .closest("details");
-    expect(disclosure).not.toBeNull();
-    expect(disclosure).not.toHaveAttribute("open");
-
-    expect(screen.getByLabelText(/include live x intelligence/i)).toBeChecked();
-    const checkboxes = screen.getAllByRole("checkbox");
-    expect(checkboxes).toHaveLength(2);
-    expect(checkboxes[1]).not.toBeChecked();
-
-    expect(screen.getByRole("button", { name: /run manual analysis/i })).toBeInTheDocument();
-  });
-
-  it("can fill a political manual-analysis example", () => {
-    render(<ManualAnalysisForm />);
-
-    fireEvent.click(screen.getByRole("button", { name: /democrats win control of the senate/i }));
-
-    expect(screen.getByLabelText(/primary input/i)).toHaveValue(
-      "Will Democrats win control of the Senate in the 2026 midterms?",
-    );
-  });
-
-  it("surfaces submission errors as an alert next to the submit action", async () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
     vi.mocked(createManualAnalysis).mockRejectedValue(new Error("Backend rejected the claim."));
+    vi.mocked(fetchMarketLinkCandidates).mockResolvedValue(result);
+  });
 
+  it("uses the right defaults and keeps an explicit X preference when switching templates", () => {
     render(<ManualAnalysisForm />);
+    const live = screen.getByLabelText("Include live X intelligence");
+    expect(live).toBeChecked();
+    expect(screen.getByLabelText("Enable premium retrieval")).not.toBeChecked();
+    fireEvent.change(screen.getByLabelText("Template"), { target: { value: "official_event" } });
+    expect(live).not.toBeChecked();
+    fireEvent.click(live);
+    fireEvent.change(screen.getByLabelText("Template"), { target: { value: "legal_case" } });
+    expect(live).toBeChecked();
+  });
 
-    fireEvent.change(screen.getByLabelText(/primary input/i), {
-      target: { value: "Will the Fed cut rates by June?" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /run manual analysis/i }));
+  it("fills an example and keeps drafts separate when switching input modes", () => {
+    render(<ManualAnalysisForm />);
+    fireEvent.click(screen.getByText("Example questions"));
+    fireEvent.click(screen.getByRole("button", { name: /Federal Reserve/ }));
+    click("Market ID");
+    expect(screen.getByLabelText("Primary input")).toHaveValue("");
+    enter("invalid id");
+    expect(screen.getByRole("button", { name: "Run analysis" })).toBeDisabled();
+    click("Custom claim");
+    expect(screen.getByLabelText("Primary input")).toHaveValue("Will the Federal Reserve cut interest rates by June 2027?");
+  });
 
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Backend rejected the claim.");
+  it("sends a confirmed ID only for the exact claim previewed", async () => {
+    render(<ManualAnalysisForm />);
+    enter("Original claim?");
+    click("Preview market matches");
+    await screen.findByText("Prior candidate");
+    enter("Updated claim?");
+    expect(screen.queryByText("Prior candidate")).not.toBeInTheDocument();
+    click("Run analysis");
+    expect((await screen.findByRole("alert"))).toHaveTextContent("Backend rejected the claim.");
+    expect(vi.mocked(createManualAnalysis).mock.calls[0][0]).not.toHaveProperty("confirmed_polymarket_market_id");
+  });
+
+  it("does not restore a stale match when a slow preview completes", async () => {
+    let finish!: (payload: typeof result) => void;
+    vi.mocked(fetchMarketLinkCandidates).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    render(<ManualAnalysisForm />);
+    enter("First question?");
+    click("Preview market matches");
+    enter("Different question?");
+    await act(async () => finish(result));
+    expect(screen.queryByText("Prior candidate")).not.toBeInTheDocument();
+  });
+
+  it("makes the unlinked choice explicit in the submission", async () => {
+    render(<ManualAnalysisForm />);
+    enter("Question without a prior?");
+    click("Preview market matches");
+    await screen.findByText("Prior candidate");
+    click("Run without a linked market");
+    click("Run analysis");
+    await waitFor(() => expect(createManualAnalysis).toHaveBeenCalledWith({
+      custom_claim: "Question without a prior?", skip_market_lookup: true,
+      include_premium: false, include_live_x_intelligence: true,
+    }));
   });
 });

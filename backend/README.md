@@ -1,12 +1,11 @@
-# Backend
+# Polymarket Copilot API
 
-FastAPI service for Polymarket Copilot v1.
+From the repository root, follow the [local setup](../README.md#run-locally) through the migration step. To run the API by itself, use the following command.
 
-## Commands
-
-```bash
-uv sync
-uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-uv run alembic -c alembic.ini upgrade head
-uv run pytest
+```sh
+uv run --project backend uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
 ```
+
+Use `pnpm --filter backend dev` for automatic reloads. Keep one worker because the dispatcher and resolution scheduler run inside this process.
+
+Tests use isolated database fixtures. Run `pnpm --filter backend test` to execute them, and `pnpm --filter backend typecheck` for Ruff and mypy. After API schema changes, regenerate the frontend types with `pnpm --filter frontend generate:api-types`.

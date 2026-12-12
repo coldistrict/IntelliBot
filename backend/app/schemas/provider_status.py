@@ -12,6 +12,12 @@ class ProviderStatusResponse(BaseModel):
     premium_session_available: bool
 
 
+class ProviderCheck(BaseModel):
+    provider: Literal["openai", "grok", "search"]
+    status: Literal["accepted", "not_configured", "rejected", "unavailable", "limited", "model_missing"]
+    model: str | None = None
+
+
 class ProviderBillingItem(BaseModel):
     provider: Literal["openai", "grok"]
     status: Literal["available", "setup_required", "error"]

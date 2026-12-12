@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field, HttpUrl, model_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
 
 from app.models.enums import (
     ConfidenceLabelEnum,
@@ -34,14 +34,19 @@ from app.schemas.market import MarketResponse
 
 
 class ManualAnalysisCreateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     polymarket_url: HttpUrl | None = None
-    polymarket_market_id: str | None = None
-    custom_claim: str | None = None
+    polymarket_market_id: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{1,255}$")
+    custom_claim: str | None = Field(default=None, min_length=5, max_length=500)
     deadline_text: str | None = None
     template_requested: TemplateKey | None = None
     include_premium: bool = False
     include_live_x_intelligence: bool | None = None
-    confirmed_polymarket_market_id: str | None = None
+    confirmed_polymarket_market_id: str | None = Field(
+        default=None, pattern=r"^[a-zA-Z0-9_-]{1,255}$"
+    )
+    skip_market_lookup: bool = False
 
     @model_validator(mode="after")
     def validate_exactly_one_primary_input(self) -> "ManualAnalysisCreateRequest":
@@ -54,6 +59,14 @@ class ManualAnalysisCreateRequest(BaseModel):
             raise ValueError(
                 "Provide exactly one of polymarket_url, polymarket_market_id, or custom_claim."
             )
+        if self.polymarket_url:
+            url = self.polymarket_url
+            if url.host not in {"polymarket.com", "www.polymarket.com"} or not (url.path or "").strip("/"):
+                raise ValueError("Use a full Polymarket event or market URL.")
+        if (self.confirmed_polymarket_market_id or self.skip_market_lookup) and not self.custom_claim:
+            raise ValueError("Only custom claims support market linking options.")
+        if self.confirmed_polymarket_market_id and self.skip_market_lookup:
+            raise ValueError("Choose a market or skip linking, not both.")
         return self
 
     @property
@@ -67,10 +80,6 @@ class ManualAnalysisCreateRequest(BaseModel):
     @property
     def resolved_input_text(self) -> str:
         return str(self.polymarket_url or self.polymarket_market_id or self.custom_claim)
-
-
-class AutoScanRunRequest(BaseModel):
-    note: str | None = None
 
 
 class RuleParseResponse(ORMModel):
@@ -444,6 +453,8 @@ class AnalysisRequestSummary(ORMModel):
     created_at: datetime
     updated_at: datetime
     latest_recommendation_label: RecommendationLabelEnum | None = None
+    forecast_yes: float | None = None
+    market_prior: float | None = None
     latest_confidence_label: ConfidenceLabelEnum | None = None
     review_count: int = 0
     progress_percent: int | None = None

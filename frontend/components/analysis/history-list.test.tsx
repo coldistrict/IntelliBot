@@ -1,21 +1,8 @@
-import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { HistoryList } from "@/components/analysis/history-list";
 import { AnalysisSummary, fetchAnalyses } from "@/lib/api";
-
-vi.mock("next/link", () => ({
-  default: ({
-    children,
-    href,
-    ...props
-  }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { children: React.ReactNode; href: string }) => (
-    <a href={href} {...props}>
-      {children}
-    </a>
-  ),
-}));
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
@@ -56,6 +43,18 @@ describe("HistoryList", () => {
     vi.clearAllMocks();
   });
 
+  it("requests subsequent pages and resets the offset on search and filter changes", async () => {
+    vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    vi.mocked(fetchAnalyses).mockResolvedValue({ items: [linkedRun], total: 45, status_counts: { complete: 44, failed: 1 } });
+    render(<HistoryList />);
+    fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+    await waitFor(() => expect(fetchAnalyses).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 20 })));
+    fireEvent.change(screen.getByLabelText("Search history"), { target: { value: "Fed" } });
+    await waitFor(() => expect(fetchAnalyses).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0, q: "Fed" })));
+    fireEvent.click(screen.getByRole("button", { name: /failed/i }));
+    await waitFor(() => expect(fetchAnalyses).toHaveBeenLastCalledWith(expect.objectContaining({ state: "failed", q: "Fed" })));
+  });
+
   it("prefers the linked market title over the raw market id", async () => {
     vi.mocked(fetchAnalyses).mockResolvedValue({ items: [linkedRun], total: 1 });
 
@@ -84,7 +83,7 @@ describe("HistoryList", () => {
       expect(screen.queryByText("The research log cannot be loaded")).not.toBeInTheDocument();
     });
     expect(
-      screen.getByText("Completed analyses will appear here once the desk has some history."),
+      screen.getByText("No analyses yet."),
     ).toBeInTheDocument();
   });
 });
