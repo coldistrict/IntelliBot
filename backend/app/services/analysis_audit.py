@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import math
 from typing import Any
 
 from app.models import (
@@ -28,6 +27,7 @@ from app.services.analysis_scoring import (
     BASE_UNCERTAINTY,
     MAX_SOCIAL_EVIDENCE,
     crowd_signal_modifier,
+    logit,
     social_uncertainty_adjustment,
 )
 
@@ -235,10 +235,7 @@ def build_analysis_audit(
     )
 
     prior_probability = analysis_run.market_mid_prob
-    prior_logit = None
-    if prior_probability is not None:
-        bounded_prior = min(max(prior_probability, 0.01), 0.99)
-        prior_logit = round(math.log(bounded_prior / (1 - bounded_prior)), 4)
+    prior_logit = round(logit(prior_probability), 4) if prior_probability is not None else None
 
     uncertainty_adjustments: list[dict[str, Any]] = []
     base_uncertainty = BASE_UNCERTAINTY[rule_parse.template_detected]
