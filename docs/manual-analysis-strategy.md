@@ -1,526 +1,58 @@
-# Manual Analysis Strategy
+# From a question to a scored forecast
 
-This document explains how the current codebase handles a manual analysis request from submission to memo output.
+## Choose a question
 
-It is based on the code paths in:
+Open **New analysis** and supply a custom claim, a Polymarket URL or a numeric market ID. For an event with multiple markets, choose the specific Yes/No question in **Markets**. The [form](../frontend/components/analysis/manual-analysis-form.tsx) also accepts a deadline, a template and source preferences.
 
-- `frontend/components/analysis/manual-analysis-form.tsx`
-- `backend/app/api/routes/analyses.py`
-- `backend/app/schemas/analysis.py`
-- `backend/app/services/analysis_pipeline.py`
-- `backend/app/services/analysis_scoring.py`
-- `backend/app/services/analysis_progress.py`
-- `backend/app/services/analysis_presentation.py`
-- `backend/app/services/analysis_audit.py`
+For claims, **Preview market matches** lets you check the wording before a run. The [matcher](../backend/app/services/market_matching.py) checks entities, dates, thresholds and other terms. A high score can allow automatic linking. Conflicting terms or close alternatives can block it. Read the resolution rules yourself, especially for similar questions with different deadlines. Switch off **Link a matching market** to keep the claim separate.
 
-## 1. What manual analysis is
+The [API](../backend/app/api/routes/analyses.py) accepts one primary input at `POST /api/analyses/manual`. It queues a request and records progress as the [processor](../backend/app/services/analysis_pipeline.py) works. Linked reruns request fresh market data. **History** opens the latest attempt. Earlier forecast records and journals stay separate.
 
-Manual analysis is the workflow for questions that a user composes directly rather than waiting for an automatic scan.
+## Inspect the evidence
 
-The code accepts exactly one primary input:
+1. **Rules.** The parser identifies the question, Yes and No conditions, deadline and potential ambiguity. Templates cover official events, macro policy, legal cases, narrative questions and general claims. Template choice affects retrieval, permitted evidence roles and uncertainty.
+2. **Sources.** Search results, economic data and optional X research depend on [configured providers](PREREQUISITES.md#network-and-optional-providers). The claim and market rules supply context. The processor ranks passages, flags contamination and can use excerpts when full text is unavailable.
+3. **Facts.** It checks candidate statements against passages and labels them supported, ambiguous or rejected. This measures support in the text. A source can still be wrong or out of date.
+4. **Direction.** For eligible material, the app can combine judgments from OpenAI and Grok about relevance, reliability and direction. When model judgments are unavailable, rules can take over. A procedural update, for example, can explain a court case without supporting either outcome.
 
-- `custom_claim`
-- `polymarket_market_id`
-- `polymarket_url`
+Open **How this was calculated** for source grounding, factor details, scoring, uncertainty and recommendation math. **Inspect** opens the details for an individual piece of evidence. See the [source policy](SOURCE_POLICY.md) for weights and exclusions.
 
-That validation happens in `ManualAnalysisCreateRequest`.
+## Reproduce the headline number
 
-The frontend also lets the user provide:
+The point estimate `p_hat` always refers to **Yes**. The [scorer](../backend/app/services/analysis_scoring.py) starts with the midpoint of the Yes bid and ask. Without a usable pair it starts at 50%. That starting point alone cannot produce a numeric research forecast.
 
-- an optional template override
-- an optional deadline string
-- an `include_live_x_intelligence` toggle
-- an `include_premium` toggle
+```text
+prior       = (yes_bid + yes_ask) / 2
+log_odds    = ln(prior / (1 - prior))
+p_hat       = 1 / (1 + exp(-(log_odds + evidence)))
+```
 
-## 2. The strategic idea behind manual analysis
+The signed weights of eligible factors add to the log odds. The social contribution and crowd adjustment have separate caps. The combined update is limited to ±2.5. The app can withhold the number when there is no qualifying directional signal or the absolute net update is below 0.02. A single factor can be enough, with a caution.
 
-The strategy is not "ask an LLM for an answer."
+In the [Aurora Line example](../README.md#intellibot), the official timetable adds 0.45 and the signal fault subtracts 0.13. Adding 0.32 to the log odds of 0.54 gives 0.6178 after conversion back to probability. Subtracting the prior gives 0.0778, displayed as +7.8 percentage points. The [blind read](BLIND_READ.md) is calculated separately.
 
-The strategy is:
+The uncertainty band reflects the template, rule clarity, resolution risk, [deadline and market reaction](HORIZON_POLICY.md), source coverage, contradictions and pricing conditions. It is a heuristic range. See [price comparisons](EDGE_THESIS.md) for how the app uses it.
 
-1. Turn the user’s question into a structured proposition with explicit YES and NO conditions.
-2. Gather a conservative source set around that proposition.
-3. Ground those sources into ranked passages instead of trusting raw snippets.
-4. Extract candidate facts and verify them against source context.
-5. Classify each fact by its role in the proposition.
-6. Convert only directional, eligible facts into weighted factors.
-7. Build either:
-   - a numeric range plus recommendation, or
-   - a qualitative read plus an explanation for why numeric output was withheld.
+## Understand quality labels
 
-In other words, the pipeline tries to separate:
+The [execution ledger](../backend/app/services/analysis_execution.py) records provider calls, cache hits, fallbacks and stage results. The [final stage](../backend/app/services/analysis_stage_briefing.py) saves a local forecast snapshot, including the quote, available estimates and quality. “Published” means recorded in the local database. Nothing is posted to Polymarket.
 
-- context
-- directional evidence
-- market edge
+| Quality | Interpretation |
+| --- | --- |
+| Clean | No tracked quality warning. Check the evidence even on a clean run. |
+| Warning | A fallback, failed step, excluded source or lack of directional evidence can warrant review. Eligible scores still count. |
+| Invalid | No usable source beyond input context. The report explains the exclusion. |
+| Unknown | Missing quality information, including some older records. Excluded from scoring. |
 
-Those are not treated as the same thing.
+## Scoring resolved markets
 
-## 3. What happens when a user submits a manual run
+The [outcome tracker](../backend/app/services/outcome_tracker.py) checks linked markets on startup and hourly by default. **Scoreboard → Check for resolutions** requests a refresh. A deadline passing is insufficient. The [market client](../backend/app/clients/polymarket_client.py) requires a closed market, complementary 1/0 settlement prices and no conflicting resolution status. A missing or inconclusive response leaves the question pending.
 
-The manual form sends a payload through `createManualAnalysis(...)` in the frontend API client.
+The [scoreboard](../backend/app/services/calibration.py) uses clean and warning snapshots. Unlinked forecasts have no market outcome to score. Eligible repeated attempts count separately, which can give a frequently revisited market more influence.
 
-The backend route `POST /api/analyses/manual` then creates an `AnalysisRequest` with:
+- **Brier score** is the mean squared difference between the probability of Yes and the outcome (1 for Yes, 0 for No). For the train opening on time, `(0.6178 - 1)² ≈ 0.1461`. A constant 50% forecast scores 0.25. Smaller is better.
+- **Head-to-head** compares the same resolved attempts with both a forecast and an original midpoint. The all-forecasts and blind rows use their own available estimates. Check the sample sizes.
+- **You** uses the last saved entry of each type per attempt. The before entry supplies a probability. The after entry represents a Yes or No decision as 1 or 0. No bet is omitted. Journal entries are self-reported and can be added after reading the report.
+- **Direction** checks which side of 50% the point estimate fell on. Ties are skipped. **Virtual P&L** models a $100 stake on each eligible lean at its saved ask. A win returns $100 divided by the entry price, including the stake. A loss costs $100. There are no fills, fees or slippage in this simulation.
 
-- `mode = manual`
-- a resolved input type (`custom_claim`, `market_id`, or `market_url`)
-- the chosen or auto-detected template
-- the raw input payload
-- a fresh progress payload
-
-The request is queued and dispatched to `AnalysisProcessor.process_request(...)`.
-
-## 4. Stage-by-stage strategy
-
-The pipeline stages are:
-
-1. Normalize Input
-2. Market Lookup
-3. Rule Parse
-4. Retrieval
-5. Social Intelligence
-6. Fact Extraction
-7. Fact Verification
-8. Evidence Classification
-9. Factor Mapping
-10. Probability Estimation
-11. Brief Generation
-12. Complete
-
-The app stores stage state in `progress_json`, which is what drives the live memo page while the run is still working.
-
-## 5. Rule-parse strategy
-
-The rule-parse stage is the first real strategic step.
-
-Its job is to convert a user question into a scoring frame:
-
-- `template_detected`
-- `claim_family`
-- `entity_names`
-- `action`
-- `yes_condition`
-- `no_condition`
-- `deadline_text`
-- `official_domains`
-- `clarity_score`
-- `resolution_risk`
-- `directional_scoring_policy`
-
-### Template behavior
-
-If the user does not force a template, the backend auto-detects one using keyword heuristics:
-
-- legal phrases like `lawsuit`, `court`, `injunction`, `strike down` push toward `legal_case`
-- macro phrases like `fed`, `rate cut`, `inflation` push toward `macro_policy`
-- event phrases like `approve`, `filing`, `announce` push toward `official_event`
-- sentiment phrases like `consensus`, `buzz`, `narrative` push toward `narrative_manual`
-- otherwise it falls back to `generic_manual`
-
-### Why this matters
-
-The chosen template affects:
-
-- retrieval strategy
-- which evidence roles can score direction
-- template multiplier in factor weights
-- base uncertainty
-- whether commentary can count directionally
-- whether live X runs by default
-
-## 6. Retrieval strategy
-
-Retrieval is not one search. It is a lane-based collection step.
-
-The pipeline may add:
-
-- the manual claim itself as a contextual source
-- linked market rules and description if a Polymarket URL or ID was provided
-- live X intelligence
-- Tavily web/news search results
-
-### Important retrieval rules
-
-#### Manual claim input
-
-If the input is a free-form claim, the question itself is stored as a `MANUAL_INPUT` source.
-
-That source is context only. It helps frame the proposition, but it is not directional evidence by itself.
-
-#### Market-linked input
-
-If the request points at a Polymarket market, the market rules and description are also stored as contextual input.
-
-That gives the system:
-
-- market prior
-- executable prices
-- resolution wording
-
-#### Live X intelligence
-
-Live X runs only for manual requests.
-
-If the user does not explicitly choose a value, the default behavior is:
-
-- `official_event`: off by default
-- `macro_policy`, `legal_case`, `narrative_manual`, `generic_manual`: on by default
-
-The social strategy is:
-
-- collect broader narrative context
-- keep only trusted posts for the persisted trusted timeline
-- downgrade the result to weak narrative-only context if no trusted posts survive the trust filter
-
-Only high-trust or official social posts are eligible to contribute directionally.
-
-Broader consensus is context, not truth.
-
-#### Tavily search
-
-Search behavior depends on the template:
-
-- `macro_policy`: news-oriented search with official-domain bias
-- `official_event`: official-domain oriented search
-- `legal_case`: mixed strategy
-
-For `legal_case`, the code now does two things:
-
-1. a broad legal/news query to find relevant case coverage
-2. a narrower official-domain query for docket/order material
-
-That change matters because an official-only legal search can easily return irrelevant government PDFs that merely mention the same company or keyword.
-
-### Grounding strategy
-
-After retrieval, each source is grounded into:
-
-- a cleaned document
-- a small set of ranked passages
-
-Relevance scoring rewards:
-
-- overlap with the question
-- overlap with YES terms
-- overlap with NO terms
-- explicit action matches
-- entity matches
-- official-source bonus
-
-The system tries to score passages before it extracts facts, so later steps work from focused text instead of full noisy documents.
-
-## 7. Fact strategy
-
-The fact pipeline has three steps:
-
-1. extract
-2. verify
-3. classify
-
-### Fact extraction
-
-The system extracts up to a handful of candidate facts per source.
-
-Fallback extraction prefers:
-
-- ranked grounded passages
-- then source excerpts
-
-It filters low-signal boilerplate and ignores sentences that do not intersect the question terms.
-
-### Fact verification
-
-Each extracted fact is verified against the best matching passage or excerpt context.
-
-The verifier status becomes one of:
-
-- `supported`
-- `ambiguous`
-- `rejected`
-
-Verification directly affects factor weight later.
-
-### Evidence-role classification
-
-Each verified fact is classified into roles like:
-
-- `outcome`
-- `direct_support`
-- `direct_contradiction`
-- `commentary`
-- `procedural`
-- `timing`
-- `background`
-- `sentiment`
-
-Then the backend normalizes that role again with template-specific logic.
-
-This second pass is important because it stops superficially related facts from scoring direction when they are really just context.
-
-### Legal-case normalization
-
-Legal cases have extra safeguards.
-
-For example:
-
-- underlying order text can be downgraded to background
-- procedural developments stay non-directional
-- injunction wins/losses can count as directional legal evidence
-
-That last rule is important for cases where interim court relief is the best available signal before a final merits decision.
-
-## 8. Factor strategy
-
-Facts do not go straight into scoring.
-
-They first become `Factor` records.
-
-Each factor gets:
-
-- a stance: `yes`, `no`, or `neutral`
-- a strength
-- an evidence role
-- `used_in_scoring = true/false`
-- an exclusion reason if it is not directional
-- a final numeric weight
-
-### What is allowed to score direction
-
-The pipeline refuses to score:
-
-- background
-- timing
-- sentiment
-- procedural developments
-
-Commentary may or may not score depending on the claim family and source tier.
-
-For example:
-
-- `official_event`: commentary is not directional
-- `macro_policy`: expert commentary can score
-- `legal_case`: expert commentary can score
-
-### Weight formula
-
-Directional factors get a final weight from:
-
-`source_weight * strength_multiplier * directness_multiplier * verification_multiplier * freshness_multiplier * uniqueness_multiplier * template_multiplier`
-
-Key source weights today are:
-
-- official primary: `0.45`
-- official statement: `0.30`
-- premium news: `0.25`
-- expert analysis: `0.24`
-- reputable news: `0.20`
-- official social: `0.12`
-- high-trust social: `0.10`
-
-Important strategic consequences:
-
-- official and expert material matters more than generic reporting
-- ambiguous facts get discounted
-- duplicate evidence gets damped by the uniqueness multiplier
-- template choice changes how aggressively evidence is allowed to move the model
-
-## 9. Probability strategy
-
-The probability stage always emits a point estimate for completed runs.
-
-It first computes:
-
-- prior
-- evidence score
-- priced-in risk
-- uncertainty
-- confidence
-- qualitative label
-
-### Prior
-
-If a market is linked, the prior comes from market prices.
-
-If no market is linked, the logistic update starts from a neutral base through the scoring helpers.
-
-### Evidence
-
-The model sums directional factor weights into evidence.
-
-Social evidence is capped, so social cannot dominate the run by itself.
-
-### Uncertainty
-
-Uncertainty starts with a template baseline and then widens or tightens based on:
-
-- clarity score
-- resolution risk
-- priced-in risk
-- absence of official sources
-- lack of executable market prices
-- wide market spread
-- contradictory evidence
-- social consensus strength
-
-### Qualitative label
-
-The qualitative label is still determined alongside the point estimate:
-
-- `insufficient_basis`
-- `mixed`
-- `leans_yes`
-- `leans_no`
-
-### Point estimate vs uncertainty band
-
-The main product now leads with the point estimate:
-
-- `YES 58% / NO 42%`
-
-The uncertainty band is still calculated:
-
-- for confidence labeling
-- for audit/explainer views
-- for market-edge comparison when a market is linked
-
-This means manual runs no longer hide the model probability just because the evidence base is thin. Thin evidence now lowers confidence and typically leaves the estimate closer to neutral instead.
-
-## 10. Recommendation strategy
-
-Recommendation is separate from inference.
-
-The code can believe something leans YES and still refuse to recommend a trade.
-
-### If there is no usable market edge
-
-The recommendation becomes `analysis_only` when:
-
-- no market is linked
-- no executable prices are available
-- numeric output is withheld
-
-### If there is a linked market
-
-The system compares the probability range against market asks with a friction buffer.
-
-Possible labels are:
-
-- `lean_yes`
-- `lean_no`
-- `no_edge`
-- `needs_more_research`
-- `analysis_only`
-
-So the strategy is:
-
-- first form a research view
-- then separately decide whether the market setup justifies action
-
-## 11. Memo strategy
-
-The presentation layer turns the analysis into a memo-style output:
-
-- headline
-- thesis
-- status note
-- `what_it_means`
-- `why_yes`
-- `why_no`
-- contextual but non-scored evidence
-- caveats
-- artifact status list
-
-If the pipeline cannot support a number, the memo still explains:
-
-- the qualitative read
-- the best scored YES evidence
-- the best scored NO evidence
-- why no numeric estimate is being shown
-
-That is deliberate. The product prefers explicit uncertainty over fake precision.
-
-## 12. A concrete scenario
-
-### Scenario
-
-A user submits:
-
-`Will Anthropic win its lawsuit against the DoD?`
-
-as a `custom_claim`, with no linked Polymarket URL or market ID.
-
-### What the code will do
-
-1. Create a manual request with the claim as the primary input.
-2. Auto-detect `legal_case`.
-3. Build specific legal conditions rather than a generic binary frame:
-   - YES if Anthropic wins meaningful court relief against the Department of Defense
-   - NO if Anthropic loses, gets dismissed, or is denied relief
-4. Store the raw question as a contextual manual-input source.
-5. Run legal-case retrieval:
-   - broad legal/news search for relevant coverage
-   - narrower official-domain search for docket/order material
-6. Ground the selected sources into ranked passages.
-7. Extract and verify claims from those passages.
-8. Classify claims like:
-   - `judge granted a preliminary injunction` as directional YES-side legal evidence
-   - pure procedure as contextual only
-   - unrelated background about the dispute as background only
-9. Convert eligible claims into weighted factors.
-10. Compute a qualitative read and try the numeric gate.
-
-### What the output will likely look like
-
-Because the request has no linked market:
-
-- the recommendation will still be `analysis_only`
-- the run may still produce a qualitative label like `leans_yes`
-- a numeric range may still be withheld if the evidence mix is too thin or too contextual
-
-So the most likely behavior is:
-
-- a research memo with real `Why yes` evidence
-- low or medium confidence depending on source mix
-- `analysis_only` as the recommendation because there is no executable market edge to evaluate
-
-If the same case is submitted with a Polymarket URL or market ID, the strategy changes at the final stage:
-
-- market prior can be used
-- executable prices can be used
-- the system can move from `analysis_only` into `lean_yes`, `lean_no`, `no_edge`, or `needs_more_research`
-
-## 13. Current limitations worth knowing
-
-These are important if you want to improve the strategy later.
-
-### `include_premium` is limited but no longer dead
-
-The form’s `include_premium` flag now controls whether paywalled premium-news search results are allowed into the retrieved source set.
-
-That said, it still does not guarantee authenticated premium scraping. It affects source admission, not full subscription-grade document access.
-
-### The manual claim itself does not count as evidence
-
-It becomes a contextual source, not a directional factor.
-
-### Social is deliberately capped
-
-Social can modify the read, but it is not allowed to overpower grounded non-social evidence.
-
-### Qualitative-only output is a feature, not always a bug
-
-If the code cannot defend a numeric estimate, it is designed to say so explicitly rather than fabricate precision.
-
-## 14. Short summary
-
-The manual-analysis strategy is:
-
-- parse the question into an explicit proposition
-- retrieve conservatively
-- ground passages before fact extraction
-- verify before scoring
-- score only eligible directional evidence
-- separate research view from market action
-- show qualitative output when numeric confidence is not justified
-
-That makes manual analysis closer to a structured research desk than a raw chatbot answer.
+These comparisons describe saved forecasts. They cannot establish predictive skill from a small, selected or repeated sample.

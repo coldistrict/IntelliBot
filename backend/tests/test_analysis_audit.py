@@ -1,4 +1,7 @@
 from datetime import UTC, datetime
+import math
+
+import pytest
 
 from app.models import (
     AnalysisRequest,
@@ -34,6 +37,7 @@ from app.models.enums import (
     VerifierStatusEnum,
 )
 from app.services.analysis_audit import build_analysis_audit, build_display_summary
+from app.services.analysis_pipeline import AnalysisProcessor, SourceContext
 from app.services.analysis_progress import (
     build_progress_snapshot,
     initial_progress_payload,
@@ -41,6 +45,39 @@ from app.services.analysis_progress import (
     mark_stage_running,
     mark_stage_skipped,
 )
+
+
+@pytest.mark.parametrize("midpoint", [0.005, 0.995])
+def test_extreme_prices_keep_the_estimate_in_range_and_the_audit_reproducible(midpoint):
+    request = AnalysisRequest()
+    rules = RuleParse(template_detected=TemplateKey.OFFICIAL_EVENT, clarity_score=1, resolution_risk=0)
+    market = Market(yes_bid=midpoint - 0.001, yes_ask=midpoint + 0.001, no_ask=1 - midpoint + 0.001)
+    source = Source(
+        id=1,
+        source_kind=SourceKindEnum.OFFICIAL,
+        source_tier=SourceTierEnum.OFFICIAL_PRIMARY,
+        fetched_at=datetime.now(UTC),
+    )
+    fact = FactClaim(id=1, source_id=1, verifier_status=VerifierStatusEnum.SUPPORTED)
+    factor = Factor(fact_claim_id=1, stance=StanceEnum.YES, used_in_scoring=True, final_weight=0.2)
+    score = AnalysisProcessor(enable_remote_calls=False)._score_analysis(
+        request, market, rules, [SourceContext(source=source, possible_facts=[])], None, [fact], [factor]
+    )
+    assert score.p_low <= score.p_hat <= score.p_high
+
+    audit = build_analysis_audit(
+        request=request,
+        rule_parse=rules,
+        analysis_run=AnalysisRun(market_mid_prob=midpoint, p_hat=score.p_hat),
+        recommendation=None,
+        sources=[source],
+        facts=[fact],
+        factors=[factor],
+        social_intel_summary=None,
+    )
+    probability = audit["probability"]
+    log_odds = probability["prior_logit"] + probability["total_evidence"]
+    assert round(1 / (1 + math.exp(-log_odds)), 4) == score.p_hat
 
 
 def test_progress_snapshot_tracks_skipped_optional_stages():

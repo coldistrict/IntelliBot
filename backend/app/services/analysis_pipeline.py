@@ -2269,8 +2269,9 @@ class AnalysisProcessor:
         uncertainty = min(max(uncertainty, 0.05), 0.40)
 
         raw_p_hat = self._sigmoid(self._logit(prior) + evidence)
-        raw_p_low = max(0.01, round(raw_p_hat - uncertainty, 4))
-        raw_p_high = min(0.99, round(raw_p_hat + uncertainty, 4))
+        # Keep the usual 1%–99% limits unless they would exclude the estimate itself.
+        raw_p_low = round(max(min(0.01, raw_p_hat), raw_p_hat - uncertainty), 4)
+        raw_p_high = round(min(max(0.99, raw_p_hat), raw_p_hat + uncertainty), 4)
         raw_p_hat = round(raw_p_hat, 4)
 
         confidence_label = self._confidence_label(raw_p_low, raw_p_high, factors)
