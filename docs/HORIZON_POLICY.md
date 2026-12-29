@@ -1,10 +1,10 @@
 # Deadline and market reaction
 
-The [scorer](../backend/app/services/analysis_pipeline.py) uses a heuristic uncertainty band around the Yes estimate. The band informs the recommendation. Its width is not a statistical guarantee.
+The [scorer](../native/crates/pipeline/src/forecast.rs) uses a heuristic uncertainty band around the Yes estimate. The band informs the recommendation. Its width is not a statistical guarantee.
 
 ## Deadline
 
-The [deadline policy](../backend/app/services/deadline_policy.py) uses the parsed deadline, falling back to market expiry. It adds nothing if both are absent. Shorter horizons widen the band to reflect timing and resolution risk.
+The [deadline policy](../native/crates/core/src/deadline.rs) uses the parsed deadline, falling back to market expiry. It adds nothing if both are absent. Shorter horizons widen the band to reflect timing and resolution risk.
 
 | Days remaining | Band | Extra uncertainty |
 | --- | --- | ---: |

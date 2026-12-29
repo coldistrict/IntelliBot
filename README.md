@@ -1,69 +1,66 @@
 # IntelliBot
 
-IntelliBot is the project behind **Polymarket Copilot**, a local research desk for Yes/No questions. Pick a market or write a claim. See which sources moved the forecast and, once the market resolves, whether the forecast was more accurate than the original price.
+IntelliBot is a Mac app that researches Yes/No questions from [Polymarket](https://polymarket.com). Pick a market or write a claim. It reads sources, gives its own probability and shows which evidence moved it. Once the market resolves, it scores that forecast against the original price.
+
+It never trades. It cannot connect a wallet or place orders.
 
 > Will the Aurora Line open by June 30?
 
-![Polymarket Copilot research desk showing the Aurora Line at 54% Yes and its price over the past week](docs/images/desk.png)
+![The Overview with the Aurora Line at 54% Yes, its price over the past week and four other markets](docs/images/overview.jpg)
 
-*The running app calculated the forecasts and scores shown here using fictional markets, sources, model replies, journal entries and outcomes. A fresh install starts with an empty history.*
+*The pictures show the real app with invented markets, sources and model replies. `make demo` opens the same ones on your Mac.*
 
 ## Why 61.8% Yes can still mean “No edge”
 
-The first passenger train is scheduled for June 18. Inspectors found a signal fault and require another safety test. Only passenger service counts under the market rules.
+The first passenger train is scheduled for June 18. Inspectors found a signal fault and require another safety test. Only regular passenger service counts under the market rules.
 
-The **Polymarket prior** is 54%, halfway between the 53¢ bid and 55¢ ask. The timetable carries more weight than the report of the fault. That moves the **Model YES read** to 61.8%. A separate, experimental **blind read** gives 67% without receiving the quote. It never changes the headline forecast.
+The market says 54%, halfway between the 53¢ bid and the 55¢ ask. IntelliBot starts there. The timetable carries more weight than the report of the fault, and that moves its forecast to **61.8%**. A separate **blind read**, made without seeing the price, gives 67%. It never changes the forecast.
 
-![Analysis showing the 61.8% forecast, the 7.8-point difference, the 54% prior, the blind read and No edge](docs/images/forecast.png)
+![The top of the report with the 61.8% forecast, the 7.8-point difference from the market, the blind read, the range and No edge](docs/images/forecast.jpg)
 
-The **7.8 points** measure disagreement with the midpoint. For a lean, IntelliBot compares a conservative estimate with the asking price plus a two-point buffer. Here the lower estimate is 48.2%, below the 57% threshold. Open **How this was calculated** to inspect the source passages, weights and uncertainty.
+The **7.8 points** are only the difference from the market. To lean Yes, IntelliBot compares the low end of its range with the asking price plus two points. The low end is 48.2%, below the 57% it would need. So the answer is **No edge**. **Calculation** shows every source, weight and step.
 
-[How research works](docs/manual-analysis-strategy.md) · [Source quality](docs/SOURCE_POLICY.md) · [Blind read](docs/BLIND_READ.md) · [Price comparisons](docs/EDGE_THESIS.md)
+[How research works](docs/manual-analysis-strategy.md) · [Source quality](docs/SOURCE_POLICY.md) · [Blind read](docs/BLIND_READ.md) · [Price comparisons](docs/EDGE_THESIS.md) · [Deadlines and market reaction](docs/HORIZON_POLICY.md)
 
 ## Check the outcome
 
-In this example the line opened on time. A Yes outcome gives the forecast a Brier score of **0.1461** and the original market price **0.2116**. Lower is better. Across all four resolved examples, the market scores slightly better.
+In this example the line opened on time. The forecast gets a Brier score of **0.1461** and the original market price **0.2116**. Lower is better.
 
-![Scoreboard comparing four resolved forecasts with the market, blind estimates and journal entries, with one market pending](docs/images/scoreboard.png)
+Across the four resolved examples the market did slightly better. Four results are mostly luck, so the Scoreboard gives no verdict before 30 markets. Each market counts once, with its first forecast. The **Journal** next to a report keeps your own estimate and decision, and scores them too.
 
-Use the **Decision journal** to record your own view. The [scoreboard](docs/manual-analysis-strategy.md#scoring-resolved-markets) includes eligible reruns, so several forecasts can describe one market. All returns are simulated at $100 per qualifying lean. IntelliBot cannot connect a wallet or place orders.
+## Try it
 
-## Run locally
-
-Use a POSIX shell with Git, Node.js 22, pnpm 10.33.0, uv, Python 3.12, `make` and a running Docker engine with Compose.
+You need an Apple silicon Mac with macOS 15 or newer, [Homebrew](https://brew.sh) and Apple's command line tools (`xcode-select --install`).
 
 ```sh
 git clone https://github.com/coldistrict/IntelliBot.git
 cd IntelliBot
-test -f .env || cp .env.example .env
-pnpm install --frozen-lockfile
-uv sync --project backend --locked
-docker compose up -d --wait postgres
-pnpm --filter backend db:upgrade
-make start
+brew install rustup postgresql@16
+/opt/homebrew/opt/rustup/bin/rustup default stable
 ```
 
-`make start` builds the pages when they have changed, then runs the whole app from one Python process. Open `http://localhost:3000`. **No keys are needed** to browse public markets, inspect price history or save bookmarks. Try **New analysis** with a custom claim. Reports without usable external sources are marked invalid and excluded from scoring.
-
-On a Mac, `make mac-app` builds [`mac/build/IntelliBot.app`](docs/PREREQUISITES.md#mac-app), a window that starts and stops the app by itself. A [native version in Rust and Swift](docs/NATIVE_APP.md), which needs no Python or Node to run, is built with `make native-app`.
-
-For web research and model analysis, configure Tavily and OpenAI in the root `.env`. xAI and FRED are optional. Market search, research and resolution checks use the network. Questions and evidence can reach external providers. Analysis and reruns can incur charges.
-
-Keep the unauthenticated app on loopback. PostgreSQL stores research locally. Press Ctrl+C and run `docker compose stop postgres` to stop without deleting it.
-
-[Setup, privacy and costs](docs/PREREQUISITES.md) · [FastAPI backend](backend/README.md) · [Next.js pages](frontend/app)
-
-## Verify without provider keys
-
-After installing dependencies, stop the app and run these checks from the repository root.
+Set the database's port as in [step 2 of the setup guide](docs/SETUP.md#install), then open the demo. It needs no keys and costs nothing.
 
 ```sh
-pnpm --filter backend typecheck
-pnpm --filter backend test
-pnpm --filter frontend lint
-pnpm --filter frontend typecheck
-pnpm --filter frontend test
-pnpm --filter frontend build
+make demo
 ```
 
-[What the checks cover and how to try the app](docs/PREREQUISITES.md#verification)
+## Use it for real
+
+Follow the [setup guide](docs/SETUP.md). In short: create a database, copy [`settings.env.example`](settings.env.example), run `make install` and enter your keys in the app's Settings.
+
+- **Without keys** you can browse markets, prices and outcomes.
+- **For analyses** you need keys from Tavily and OpenAI. xAI and FRED are optional.
+- **Costs.** One analysis costs around $0.50 in model use. Each has a limit of $5, 200 calls and 10 minutes.
+- **Privacy.** Your research stays in a database on your Mac, and keys stay in the Keychain. Questions and evidence go to the services you give a key for.
+- **Backups** are made once a day.
+
+[Setup, privacy and costs](docs/SETUP.md) · [How the app is built](docs/DEVELOPMENT.md)
+
+## Change it
+
+The core is written in Rust and the screens in Swift, both in [`native/`](native). The tests need PostgreSQL but no keys.
+
+```sh
+make test
+```
