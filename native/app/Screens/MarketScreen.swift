@@ -101,7 +101,7 @@ struct MarketScreen: View {
             if let running = runs.first(where: \.isActive) {
                 Button("Open Running Analysis") { app.open(.analysis(running.id)) }.buttonStyle(.borderedProminent)
             } else {
-                Button(isStarting ? "Starting…" : market.cachedAt != nil ? "Live Prices Unavailable" : market.isOpen ? "Analyze This Market" : "Market Closed", action: analyze)
+                Button(isStarting ? "Starting…" : market.cachedAt != nil ? "Live Prices Unavailable" : market.isOpen ? "Analyze This Market" : "Market Closed") { analyze(market) }
                     .buttonStyle(.borderedProminent)
                     .disabled(!market.isOpen || isStarting || (history.value == nil && history.problem == nil))
                 if market.isOpen { Text("An analysis uses your providers and may be charged.").font(.caption).foregroundStyle(.secondary) }
@@ -133,10 +133,10 @@ struct MarketScreen: View {
         }
     }
 
-    private func analyze() {
+    private func analyze(_ market: Market) {
         (isStarting, problem) = (true, nil)
         Task {
-            do { try await app.analyze(market: id) } catch { problem = error.localizedDescription }
+            do { try await app.analyze(market) } catch { problem = error.localizedDescription }
             isStarting = false
         }
     }

@@ -30,6 +30,12 @@ extension Report {
     var started: Date? { request.startedAt ?? latestRun?.createdAt }
     var updated: Date? { lastUpdatedAt ?? progress.lastUpdatedAt }
 
+    /// Shown when there is no market. A running analysis may still find it.
+    var marketNote: String {
+        guard isRunning else { return "No linked market was used for this run." }
+        return progress.stages.first { $0.key == "market_lookup" }?.note ?? "The market appears here when it is found."
+    }
+
     func artifact(_ key: String) -> Artifact? { presentation.artifactStatuses.first { $0.key == key } }
 
     /// The brief stays hidden until it is written, except when the run has ended without one.
@@ -123,9 +129,9 @@ extension Report {
         if artifact("audit")?.available == false { audit = nil }
     }
 
-    /// A finished stage has results that this report does not hold yet.
+    /// The run found its market, or a finished stage has results, that this report does not hold yet.
     func isMissingResults(of new: ReportProgress) -> Bool {
-        if !new.request.isActive { return true }
+        if !new.request.isActive || new.request.marketId != request.marketId { return true }
         return new.presentation.artifactStatuses.filter(\.available).contains { artifact in
             switch artifact.key {
             case "rule_parse": latestRuleParse == nil

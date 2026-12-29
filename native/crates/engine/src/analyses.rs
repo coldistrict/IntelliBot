@@ -306,6 +306,7 @@ impl Submission {
         let payload = json!({
             "polymarket_url": address,
             "polymarket_market_id": polymarket_id,
+            "market_title": trimmed("market_title")?,
             "custom_claim": claim,
             "deadline_text": trimmed("deadline_text")?,
             "include_premium": p.flag("include_premium")?.unwrap_or(false),

@@ -41,7 +41,7 @@ struct ReportScreen: View {
                 LoadState(problem: report.problem, title: "Analysis unavailable", retry: load)
             }
         }
-        .navigationTitle(report.value?.presentation.headline ?? "Analysis")
+        .navigationTitle(report.value?.request.title ?? "Analysis")
         .toolbar { toolbar }
         .refreshing(attempt, follow)
         .confirmationDialog("Run this analysis again?", isPresented: $asksToRerun) {
@@ -101,7 +101,7 @@ struct ReportScreen: View {
         ContentUnavailableView {
             Label(report.presentation.thesis, systemImage: "exclamationmark.octagon")
         } description: {
-            Text(report.presentation.headline)
+            Text(report.request.title)
             Text(report.request.errorMessage ?? "The run stopped before completion.").textSelection(.enabled)
         } actions: {
             Button("Run Again") { asksToRerun = true }.buttonStyle(.borderedProminent).disabled(isRerunning)

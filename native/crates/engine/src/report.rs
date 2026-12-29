@@ -122,7 +122,9 @@ pub fn summaries(
         .iter()
         .map(|request| {
             let run = finished_run(request, runs.get(&request.id));
-            let title = request.market_id.and_then(|id| titles.get(&id)).map(String::as_str);
+            let saved = request.market_id.and_then(|id| titles.get(&id)).map(String::as_str);
+            // Until the run has saved its market, only the screen that started it knows the title.
+            let title = saved.or_else(|| request.input_payload["market_title"].as_str());
             let (reviews, journal, cost) =
                 run.and_then(|run| counts.get(&run.id)).copied().unwrap_or_default();
             summary(request, title, run, reviews, journal, cost)

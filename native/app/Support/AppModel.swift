@@ -130,8 +130,8 @@ final class AppModel {
         Task { await check() }
     }
 
-    func analyze(market id: String) async throws {
-        try await analyze(["polymarket_market_id": .text(id), "include_premium": false])
+    func analyze(_ market: Market) async throws {
+        try await analyze(["polymarket_market_id": .text(market.id), "market_title": .text(market.title), "include_premium": false])
     }
 
     func showMarkets(searching text: String = "", view: MarketBrowser.View = .trending) {

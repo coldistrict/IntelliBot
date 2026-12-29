@@ -163,7 +163,6 @@ struct Report: Decodable, Sendable {
             var context: [Evidence]
             var caveats: String
         }
-        var headline: String
         var thesis: String
         var statusNote: String?
         var briefSections: Brief

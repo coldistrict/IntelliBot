@@ -74,6 +74,40 @@ import Testing
         #expect(try Sample.report(request: ["status": "failed"], run: nil).briefIsReady)
     }
 
+    @Test func neverShowsABareMarketNumber() throws {
+        func title(_ input: String, _ text: String, _ status: String, _ market: String? = nil) throws -> String {
+            let summary: AnalysisSummary = try Sample.read(Sample.request([
+                "input_type": input, "input_text": text, "status": status, "market_title": market ?? NSNull(),
+            ]))
+            return summary.title
+        }
+        let address = "https://polymarket.com/event/rain"
+        #expect(try title("market_id", "7745901", "queued", "Will it rain?") == "Will it rain?")
+        #expect(try title("market_id", "7745901", "running") == "Loading the market…")
+        #expect(try title("market_id", "7745901", "failed") == "Market 7745901")
+        #expect(try title("market_url", address, "queued") == "Loading the market…")
+        #expect(try title("market_url", address, "failed") == address)
+        #expect(try title("custom_claim", "Will it rain?", "running") == "Will it rain?")
+    }
+
+    @Test func loadsTheMarketAsSoonAsItIsFound() throws {
+        func progress(_ note: String?) -> [String: Any] {
+            let stage: [String: Any] = ["key": "market_lookup", "label": "", "description": "", "status": "running", "note": note ?? NSNull()]
+            return ["percent_complete": 0, "stages": [stage]]
+        }
+        let running: [String: Any] = ["status": "running", "input_type": "market_id"]
+        func read(_ note: String?) throws -> Report {
+            try Sample.report(request: running, run: nil, ["market": NSNull(), "progress": progress(note)])
+        }
+        #expect(try read(nil).marketNote == "The market appears here when it is found.")
+        #expect(try read("Loading prices.").marketNote == "Loading prices.")
+        #expect(try Sample.report(["market": NSNull()]).marketNote == "No linked market was used for this run.")
+
+        let found = try Sample.poll(request: running.merging(["market_id": 3]) { $1 }, ready: Sample.artifacts())
+        #expect(try read(nil).isMissingResults(of: found))
+        #expect(try !read(nil).isMissingResults(of: Sample.poll(request: running, ready: Sample.artifacts())))
+    }
+
     @Test func putsTheBestPassageFirst() throws {
         let source: [String: Any] = [
             "id": 1, "source_kind": "news", "source_tier": "reputable_news", "excerpt": "\n Skip to content\n\n \nSpain won.\n", "is_paywalled": false,
