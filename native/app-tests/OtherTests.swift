@@ -3,8 +3,9 @@ import Testing
 
 @Suite struct FormatTests {
     @Test func percents() {
-        #expect([0.618, 0.54, 0.6855, 0.0004, 0.9995, 0, 1].map(Format.percent) == ["61.8%", "54%", "68.6%", "<0.1%", ">99.9%", "0%", "100%"])
+        #expect([0.618, 0.54, 0.6855, 0.0004, 0.9995, 0, 1].map(Format.percent) == ["61.8%", "54%", "68.5%", "<0.1%", ">99.9%", "0%", "100%"])
         #expect(Format.percent(nil) == "—")
+        #expect(["no source found", "Done.", ""].map(Format.fullSentence) == ["No source found.", "Done.", ""])
         #expect([0.995, 0.004, 0.5].map(Format.nearPercent) == [">99%", "<1%", "50%"])
     }
 

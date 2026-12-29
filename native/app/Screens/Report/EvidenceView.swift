@@ -30,7 +30,7 @@ private struct SourceCard: View {
                 WebLink("Open Source", source.url)
             }
             Text(details).font(.callout).foregroundStyle(.secondary)
-            Text(source.excerpt).lineLimit(6).lineSpacing(3).textSelection(.enabled)
+            Text(source.text).lineLimit(6).lineSpacing(3).textSelection(.enabled)
             if let reason = source.exclusionReason { Notice(text: "Not used: \(Format.words(reason))", tone: .caution) }
             if !passages.isEmpty {
                 Divider()

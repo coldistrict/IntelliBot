@@ -81,7 +81,7 @@ extension Report {
             return "This run produced a probability band without a single-point estimate."
         }
         let label = run.qualitativeLabel ?? request.qualitativeLabel
-        let parts = [label.map { "Qualitative read: \(Format.words($0))." }, run.numericEstimateReason]
+        let parts = [label.map { "Qualitative read: \(Format.words($0))." }, run.numericEstimateReason.map(Format.fullSentence)]
         let note = parts.compactMap { $0 }.joined(separator: " ")
         return note.isEmpty ? "This run stayed qualitative-only." : note
     }
@@ -159,4 +159,12 @@ func splitEvidence(_ title: String) -> (scores: String?, text: String) {
     else { return (nil, title) }
     let scores = String(match.1)
     return (scores.prefix(1).uppercased() + scores.dropFirst(), String(match.2))
+}
+
+extension Report.Source {
+    /// The excerpt without the empty lines a web page leaves behind.
+    var text: String {
+        excerpt.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            .joined(separator: "\n")
+    }
 }

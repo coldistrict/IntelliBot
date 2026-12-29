@@ -76,9 +76,15 @@ enum Format {
         return first.uppercased() + words(text).dropFirst()
     }
 
+    /// `no source found` becomes `No source found.`
+    static func fullSentence(_ text: String) -> String {
+        text.prefix(1).uppercased() + text.dropFirst() + (text.last.map(".!?".contains) == false ? "." : "")
+    }
+
+    /// Rounds as the engine does in its sentences, so that one probability reads the same everywhere.
     private static func number(_ value: Double, _ digits: ClosedRange<Int>) -> String {
-        value.formatted(
-            .number.locale(english).precision(.fractionLength(digits)).rounded(rule: .toNearestOrAwayFromZero))
+        let rounded = Double(String(format: "%.\(digits.upperBound)f", value)) ?? value
+        return rounded.formatted(.number.locale(english).precision(.fractionLength(digits)))
     }
 
     private static func signed(_ value: Double, _ digits: ClosedRange<Int>) -> String {

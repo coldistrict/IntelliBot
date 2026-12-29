@@ -70,7 +70,7 @@ struct PriceChart: View {
         shown = question
         await history.load {
             guard let token = question.token, market.cachedAt == nil else { return [] }
-            return try await engine.call("markets.history", ["token": .text(token), "interval": .text(question.range.rawValue)])
+            return try await engine.call("markets.history", ["token_id": .text(token), "interval": .text(question.range.rawValue)])
         }
     }
 

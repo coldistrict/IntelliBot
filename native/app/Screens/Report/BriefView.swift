@@ -172,7 +172,8 @@ struct BriefView: View {
                     }
                 }
             } else {
-                Text(report.artifact("social_intelligence")?.note ?? "Live X intelligence was skipped or not available for this run.")
+                Text(report.artifact("social_intelligence")?.note ?? (report.isRunning ? "It appears here when the X posts are read."
+                    : "Live X intelligence was skipped or not available for this run."))
                     .foregroundStyle(.secondary)
             }
         }
@@ -221,6 +222,7 @@ struct BriefView: View {
         GridRow {
             Text(label).foregroundStyle(.secondary).gridColumnAlignment(.leading)
             Text(value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

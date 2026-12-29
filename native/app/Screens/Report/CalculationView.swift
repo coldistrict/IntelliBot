@@ -129,7 +129,12 @@ struct CalculationView: View {
     private func lines(_ rows: [(String, String)]) -> some View {
         VStack(spacing: 7) {
             ForEach(rows, id: \.0) { row in
-                LabeledContent(row.0) { Text(row.1).monospacedDigit().foregroundStyle(.primary) }
+                HStack(alignment: .firstTextBaseline) {
+                    Text(row.0).foregroundStyle(.secondary)
+                    Spacer()
+                    Text(row.1).monospacedDigit()
+                }
+                .accessibilityElement(children: .combine)
             }
         }
     }

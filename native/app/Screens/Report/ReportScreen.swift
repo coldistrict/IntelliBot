@@ -110,7 +110,7 @@ struct ReportScreen: View {
         await load()
         while !Task.isCancelled, report.value?.isRunning == true {
             try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled, NSApp.occlusionState.contains(.visible), let shown = report.value else { continue }
+            guard !Task.isCancelled, let shown = report.value else { continue }
             do {
                 let new: ReportProgress = try await engine.call("analyses.progress", ["id": .int(id)])
                 if shown.isMissingResults(of: new) { await load() } else { report.change { $0.apply(new) } }
