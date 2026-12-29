@@ -12,6 +12,8 @@ mod scoreboard;
 mod search;
 mod signals;
 mod status;
+#[cfg(test)]
+mod tests;
 mod values;
 
 use std::sync::Arc;

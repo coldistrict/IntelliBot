@@ -341,7 +341,7 @@ fn responses_text(response: &Value) -> Option<String> {
 }
 
 /// OpenAI's strict mode wants every field required, no defaults and no free-form objects.
-fn strict_schema(schema: Value) -> Result<Value> {
+pub fn strict_schema(schema: Value) -> Result<Value> {
     match schema {
         Value::Array(items) => items.into_iter().map(strict_schema).collect(),
         Value::Object(fields) => {
