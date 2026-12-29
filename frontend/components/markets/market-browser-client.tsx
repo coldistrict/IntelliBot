@@ -66,7 +66,7 @@ export function MarketBrowserClient({ initialQuery = "", initialView = "trending
   const [signal, setSignal] = useState<Signal>("all");
   const [settings, setSettings] = useState(DEFAULT_RETURN_SETTINGS);
   const [items, setItems] = useState<PublicMarket[]>([]);
-  const [next, setNext] = useState<number | null>(null);
+  const [next, setNext] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -92,7 +92,7 @@ export function MarketBrowserClient({ initialQuery = "", initialView = "trending
       .then((page) => {
         if (request !== generation.current) return;
         setItems(page.items);
-        setNext(page.has_more ? page.next_offset ?? page.items.length : null);
+        setNext(page.next_cursor ?? null);
       })
       .catch((err) => { if (request === generation.current) setError(err.message); })
       .finally(() => { if (request === generation.current) setLoading(false); });
@@ -105,10 +105,10 @@ export function MarketBrowserClient({ initialQuery = "", initialView = "trending
     setLoadingMore(true);
     setError(null);
     try {
-      const page = await fetchPublicMarkets({ q: query || undefined, view, limit: PAGE_SIZE, offset: next });
+      const page = await fetchPublicMarkets({ q: query || undefined, view, limit: PAGE_SIZE, cursor: next });
       if (request !== generation.current) return;
       setItems((current) => Array.from(new Map([...current, ...page.items].map((item) => [item.polymarket_id, item])).values()));
-      setNext(page.has_more ? page.next_offset ?? next + page.items.length : null);
+      setNext(page.next_cursor ?? null);
     } catch (err) {
       if (request === generation.current) setError(err instanceof Error ? err.message : "Unable to load more markets.");
     } finally {
@@ -214,7 +214,7 @@ export function MarketBrowserClient({ initialQuery = "", initialView = "trending
               </div>
               <ReturnFilters settings={settings} change={setSettings} />
             </div>
-            <p className="px-4 pb-3 text-xs text-slateText sm:px-5">Open a market for prices and rules. Analyze starts a run that may incur API charges.</p>
+            <p className="px-4 pb-3 text-xs text-slateText sm:px-5">{view === "closing_soon" && !query && "Starts with markets closing at least two days from now. "}Open a market for prices and rules. Analyze starts a run that may incur API charges.</p>
             <p aria-live="polite" className={cn("text-xs text-slateText", query || signal !== "all" ? "px-5 pb-4" : "sr-only")}>
               {query && <span>Results for “{query}” · </span>}
               {loading ? "Loading markets" : error && !items.length ? "Market list unavailable"
@@ -270,7 +270,8 @@ export function MarketBrowserClient({ initialQuery = "", initialView = "trending
                 })}
               </>
             ) : !error && <DataState variant="empty" className="px-5" note={
-              items.length ? "No loaded market matches this filter." : "No markets matched this view."
+              items.length ? "No loaded market matches this filter."
+                : next != null ? "No Yes/No markets found yet. Load more to keep looking." : "No markets matched this view."
             } action={items.length ? <button onClick={() => setSignal("all")} className="text-link">Clear filter</button> : undefined} />}
             {next != null && !error && <div className="p-4 text-center">
               <button className="secondary-action" type="button" disabled={loadingMore} onClick={() => void loadMore()}>

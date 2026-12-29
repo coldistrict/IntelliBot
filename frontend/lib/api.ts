@@ -238,7 +238,7 @@ export async function fetchPublicMarkets(params?: {
   q?: string;
   view?: string;
   limit?: number;
-  offset?: number;
+  cursor?: string;
 }): Promise<PublicMarketList> {
   const searchParams = new URLSearchParams();
   if (params?.q) {
@@ -250,8 +250,8 @@ export async function fetchPublicMarkets(params?: {
   if (params?.limit) {
     searchParams.set("limit", String(params.limit));
   }
-  if (params?.offset) {
-    searchParams.set("offset", String(params.offset));
+  if (params?.cursor) {
+    searchParams.set("cursor", params.cursor);
   }
   const suffix = searchParams.toString() ? `?${searchParams.toString()}` : "";
   return fetchJson<PublicMarketList>(`/api/markets/discover${suffix}`);

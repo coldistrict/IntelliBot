@@ -1356,8 +1356,8 @@ export interface components {
             has_more: boolean;
             /** Items */
             items: components["schemas"]["PublicMarketResponse"][];
-            /** Next Offset */
-            next_offset?: number | null;
+            /** Next Cursor */
+            next_cursor?: string | null;
             /** Total */
             total: number;
         };
@@ -2363,7 +2363,7 @@ export interface operations {
                 q?: string | null;
                 view?: string;
                 limit?: number;
-                offset?: number;
+                cursor?: string | null;
             };
             header?: never;
             path?: never;

@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta
+
 import httpx
 import pytest
 
@@ -34,13 +36,14 @@ def market(**overrides):
 
 
 def test_discovers_markets_with_event_metadata_and_precise_expiry():
-    client = StubPolymarketClient([market()])
+    client = StubPolymarketClient({"markets": [market()]})
     page = client.discover_markets(view="popular", limit=10)
     path, params = client.requests[0]
-    assert path == "/markets"
+    assert path == "/markets/keyset"
+    assert "offset" not in params
     assert params["order"] == "volumeNum"
     assert params["closed"] == "false"
-    assert page.next_offset is None
+    assert page.next_cursor is None
     (record,) = page.items
     assert record.polymarket_id == "fed-cut"
     assert record.title == "Will the Fed cut rates?"
@@ -87,21 +90,30 @@ def test_search_discovery_flattens_event_markets():
     assert records[0].is_new is True
 
 
-def test_discovery_skips_non_binary_closed_and_expired_contracts_and_advances_raw_offset():
+def test_discovery_skips_non_binary_closed_and_expired_contracts_and_resumes_inside_a_batch():
     client = StubPolymarketClient(
-        [
-            market(id="team", outcomes=["Team A", "Team B"]),
-            market(id="done", closed=True),
-            market(id="inactive", active=False),
-            market(id="expired", endDate="2020-01-01T12:00:00Z"),
-            market(id="current"),
-            market(id="next"),
-        ]
+        {
+            "markets": [
+                market(id="team", outcomes=["Team A", "Team B"]),
+                market(id="done", closed=True),
+                market(id="inactive", active=False),
+                market(id="expired", endDate="2020-01-01T12:00:00Z"),
+                market(id="current"),
+                market(id="next"),
+            ],
+            "next_cursor": "gamma-2",
+        }
     )
-    page = client.discover_markets(view="trending", limit=1, offset=10)
+    page = client.discover_markets(view="trending", limit=1, cursor="0.gamma-1")
     assert client.requests[0][1]["order"] == "volume24hr"
+    assert client.requests[0][1]["after_cursor"] == "gamma-1"
     assert [record.polymarket_id for record in page.items] == ["current"]
-    assert page.next_offset == 15
+    # The batch still has a row, so the same Gamma cursor is loaded again.
+    assert page.next_cursor == "5.gamma-1"
+    page = client.discover_markets(view="trending", limit=1, cursor=page.next_cursor)
+    assert client.requests[1][1]["after_cursor"] == "gamma-1"
+    assert [record.polymarket_id for record in page.items] == ["next"]
+    assert page.next_cursor == "0.gamma-2"
 
 
 def test_outcome_prices_never_fill_missing_or_crossed_quotes():
@@ -134,7 +146,7 @@ def test_feed_down_is_distinct_from_no_matches():
         StubPolymarketClient(None).discover_markets()
     with pytest.raises(MarketFeedUnavailable):
         StubPolymarketClient(None).discover_markets(query="test")
-    assert StubPolymarketClient([]).discover_markets().items == []
+    assert StubPolymarketClient({"markets": []}).discover_markets().items == []
 
 
 def test_history_parses_the_data_api_series_and_deduplicates(monkeypatch):
@@ -200,11 +212,42 @@ def test_public_reads_retry_only_transient_failures(monkeypatch, status):
 def test_partial_page_keeps_cursor_when_next_batch_fails(monkeypatch):
     client = PolymarketClient()
     # 40 eligible contracts in the first batch, remainder filtered.
-    batches = iter([[market(id=str(i), closed=i >= 40) for i in range(100)], None])
+    first = [market(id=str(i), closed=i >= 40) for i in range(100)]
+    batches = iter([{"markets": first, "next_cursor": "gamma-2"}, None])
     monkeypatch.setattr(client, "_get_json", lambda *args, **kwargs: next(batches))
     page = client.discover_markets(limit=70)
     assert len(page.items) == 40
-    assert page.next_offset == 100
+    assert page.next_cursor == "0.gamma-2"
+
+
+def test_discovery_keeps_looking_past_batches_without_yes_no_markets(monkeypatch):
+    client = PolymarketClient()
+    teams = [market(id="team", outcomes=["Up", "Down"])]
+    payloads = [{"markets": teams, "next_cursor": f"gamma-{i}"} for i in range(1, 7)]
+    payloads[4]["markets"] = [market(id="found")]
+    batches = iter(payloads)
+    monkeypatch.setattr(client, "_get_json", lambda *args, **kwargs: next(batches))
+    page = client.discover_markets(view="newest", limit=70)
+    assert [record.polymarket_id for record in page.items] == ["found"]
+    assert page.next_cursor == "0.gamma-5"
+
+
+def test_discovery_stops_after_a_bounded_number_of_empty_batches():
+    client = StubPolymarketClient(
+        {"markets": [market(outcomes=["Up", "Down"])], "next_cursor": "more"}
+    )
+    page = client.discover_markets(view="newest", limit=70)
+    assert page.items == [] and page.next_cursor == "0.more"
+    assert len(client.requests) == 6
+
+
+def test_closing_soon_starts_two_days_out_and_other_views_start_now():
+    client = StubPolymarketClient({"markets": []})
+    now = datetime.now(UTC)
+    for view, hours in (("closing_soon", 48), ("trending", 0)):
+        client.discover_markets(view=view)
+        start = datetime.fromisoformat(client.requests[-1][1]["end_date_min"])
+        assert abs(start - now - timedelta(hours=hours)) < timedelta(minutes=1)
 
 
 @pytest.mark.parametrize(

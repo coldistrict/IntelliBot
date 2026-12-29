@@ -262,10 +262,19 @@ describe("MarketBrowserClient", () => {
     expect(screen.getByText("No saved markets")).toBeInTheDocument();
   });
 
-  it("loads more markets with the next offset and appends results", async () => {
+  it("says more can be loaded when a page has no Yes/No markets", async () => {
+    vi.mocked(fetchPublicMarkets).mockResolvedValueOnce({ items: [], total: 0, has_more: true, next_cursor: "0.abc" });
+    render(<MarketBrowserClient initialView="closing_soon" />);
+    expect(await screen.findByText(/Load more to keep looking/)).toBeInTheDocument();
+    expect(screen.queryByText("No markets matched this view.")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /load more/i })).toBeInTheDocument();
+    expect(screen.getByText(/closing at least two days from now/)).toBeInTheDocument();
+  });
+
+  it("loads more markets with the next cursor and appends results", async () => {
     const secondMarket = { ...market, polymarket_id: "btc-100k", title: "Bitcoin above 100k?" };
     vi.mocked(fetchPublicMarkets)
-      .mockResolvedValueOnce({ items: [market], total: 2, has_more: true, next_offset: 3 })
+      .mockResolvedValueOnce({ items: [market], total: 2, has_more: true, next_cursor: "3.abc" })
       .mockResolvedValueOnce({ items: [secondMarket], total: 2, has_more: false });
 
     render(<MarketBrowserClient />);
@@ -279,7 +288,7 @@ describe("MarketBrowserClient", () => {
         q: undefined,
         view: "trending",
         limit: 70,
-        offset: 3,
+        cursor: "3.abc",
       });
     });
     expect(await screen.findByText("Bitcoin above 100k?")).toBeInTheDocument();

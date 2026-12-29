@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from time import sleep
 from typing import Any, Literal
 from urllib.parse import quote, urlparse
@@ -17,6 +17,12 @@ HttpQueryParams = dict[str, str | int | float | bool | None]
 
 PriceInterval = Literal["1d", "1w", "1m", "max"]
 BUCKET_SECONDS = {"1d": 600, "1w": 3600, "1m": 10800, "max": 43200}
+# Markets ending sooner are mostly automatic crypto and sports contracts. They
+# fill hundreds of rows with few Yes/No questions.
+CLOSING_SOON_LEAD = timedelta(hours=48)
+# Stop after the usual number of batches, but keep looking while the page is empty.
+USUAL_DISCOVERY_BATCHES = 3
+MAX_DISCOVERY_BATCHES = 6
 
 
 class MarketSelectionError(ValueError):
@@ -68,7 +74,7 @@ class PriceHistoryPoint:
 @dataclass(frozen=True)
 class MarketPage:
     items: list[ResolvedMarketRecord]
-    next_offset: int | None = None
+    next_cursor: str | None = None
 
 
 class PolymarketClient:
@@ -150,7 +156,7 @@ class PolymarketClient:
         query: str | None = None,
         view: str = "popular",
         limit: int = 25,
-        offset: int = 0,
+        cursor: str | None = None,
     ) -> MarketPage:
         if not self.enabled:
             return MarketPage([])
@@ -170,40 +176,48 @@ class PolymarketClient:
             "closing_soon": "endDate",
             "newest": "createdAt",
         }
-        # Page markets directly. Offsets count raw Gamma rows, including skipped
-        # non-binary contracts. Paging events then trimming children loses markets.
+        # Page markets directly. Paging events then trimming children loses markets.
+        # A page can end inside a Gamma batch, so our cursor is the number of raw
+        # rows already used in that batch, a dot, then the Gamma cursor that loads it.
         batch_size = min(100, max(25, limit * 2))
         records: list[ResolvedMarketRecord] = []
         seen: set[str] = set()
-        now = datetime.now(UTC)
-        for _ in range(3):
-            payload = self._get_json(
-                "/markets",
-                params={
-                    "active": "true",
-                    "closed": "false",
-                    "limit": batch_size,
-                    "offset": offset,
-                    "order": order_by_view[view],
-                    "ascending": str(view == "closing_soon").lower(),
-                    "end_date_min": now.isoformat(),
-                },
-            )
-            if not isinstance(payload, list):
+        end_date_min = datetime.now(UTC)
+        if view == "closing_soon":
+            end_date_min += CLOSING_SOON_LEAD
+        used, _, batch_cursor = (cursor or "").partition(".")
+        start = int(used or 0)
+        for batch in range(MAX_DISCOVERY_BATCHES):
+            if records and batch >= USUAL_DISCOVERY_BATCHES:
+                break
+            params: HttpQueryParams = {
+                "closed": "false",
+                "limit": batch_size,
+                "order": order_by_view[view],
+                "ascending": str(view == "closing_soon").lower(),
+                "end_date_min": end_date_min.isoformat(),
+            }
+            if batch_cursor:
+                params["after_cursor"] = batch_cursor
+            payload = self._get_json("/markets/keyset", params=params)
+            rows = payload.get("markets") if isinstance(payload, dict) else None
+            if not isinstance(payload, dict) or not isinstance(rows, list):
                 if records:
-                    return MarketPage(records, offset)
+                    return MarketPage(records, f"{start}.{batch_cursor}")
                 raise MarketFeedUnavailable("Polymarket is temporarily unavailable.")
-            for index, row in enumerate(payload):
-                offset += 1
+            next_batch = self._coerce_string(payload.get("next_cursor"))
+            for position, row in enumerate(rows[start:], start=start + 1):
                 if not isinstance(row, dict) or not self._is_binary(row):
                     continue
                 self._append_live_record(records, seen, self._record_from_payload(row))
                 if len(records) == limit:
-                    more = index + 1 < len(payload) or len(payload) == batch_size
-                    return MarketPage(records, offset if more else None)
-            if len(payload) < batch_size:
+                    if position < len(rows):
+                        return MarketPage(records, f"{position}.{batch_cursor}")
+                    return MarketPage(records, f"0.{next_batch}" if next_batch else None)
+            if not next_batch:
                 return MarketPage(records)
-        return MarketPage(records, offset)
+            start, batch_cursor = 0, next_batch
+        return MarketPage(records, f"{start}.{batch_cursor}")
 
     def _is_binary(self, row: dict[str, Any]) -> bool:
         labels = self._coerce_json_list(row.get("outcomes"))
