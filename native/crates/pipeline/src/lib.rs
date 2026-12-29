@@ -17,6 +17,8 @@ mod retrieval;
 mod roles;
 mod rules;
 mod social;
+#[cfg(test)]
+mod tests;
 mod text;
 mod topic;
 
