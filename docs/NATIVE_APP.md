@@ -34,13 +34,27 @@ Swift screens  ──  two C functions, JSON  ──  Rust core  ──  Postgre
 - **Settings.** Keychain keys come first, then the environment, then `~/Library/Application Support/IntelliBot/settings.env` or, without that file, the project's `.env`.
 - **SwiftUI without Xcode.** The macOS 27 SDK needs a compiler plugin that only Xcode has, so the build uses the macOS 26.5 SDK from the command line tools.
 
+### Choices and reasons
+
+| Choice | Reason |
+| --- | --- |
+| Rust linked into the app, not a second process | Nothing to start, watch or stop, and no open port. |
+| Keep PostgreSQL | Saved research opens unchanged, and the Python app can still read it. |
+| Copy Python's prompts, rounding and cache keys exactly | Saved model replies stay valid and scores stay comparable. |
+| Its own web page reader in place of Trafilatura | Trafilatura needs Python. The extracted text can differ slightly on complex pages. |
+| Bookmarks in the app's own preferences | They were private to each browser before, so there is nothing to share. |
+| Its own app identity and log file | The old and new app can be installed side by side. |
+
 ## Proof that it matches Python
 
 | Check | Command |
 | --- | --- |
 | Rust tests, ported from `backend/tests` | `cd native && cargo test --workspace` |
-| Every read answer, on one database | `native/tools/compare_reads.py` |
+| Swift logic tests | `native/test-app.sh` |
+| Every read answer, on one database | `native/tools/compare_reads.py` with `DATABASE_URL` set to a copy |
 | Whole analyses on the same canned replies, including every request sent | `native/tools/compare_runs.py` |
+
+The comparison tools run with the backend's Python (`uv run --project backend python …`). They need no keys and cost nothing.
 
 ## Feature checklist
 

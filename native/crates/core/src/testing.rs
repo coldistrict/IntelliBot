@@ -16,6 +16,10 @@ fn server() -> String {
     })
 }
 
+fn url(name: &str) -> String {
+    server().replacen("/postgres?", &format!("/{name}?"), 1)
+}
+
 pub struct TestDb {
     name: String,
     pub database: Arc<Database>,
@@ -30,9 +34,13 @@ impl TestDb {
         admin
             .batch_execute(&format!("CREATE DATABASE {name} TEMPLATE template0 STRATEGY file_copy"))
             .expect("a new test database");
-        let database = Database::new(&server().replacen("/postgres?", &format!("/{name}?"), 1)).unwrap();
+        let database = Database::new(&url(&name)).expect("a valid address");
         database.prepare().expect("the tables");
         Self { name, database }
+    }
+
+    pub fn url(&self) -> String {
+        url(&self.name)
     }
 }
 

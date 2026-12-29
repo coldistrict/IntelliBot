@@ -8,6 +8,8 @@ mod audit;
 pub mod dispatch;
 mod ffi;
 mod report;
+#[cfg(test)]
+mod tests;
 
 use std::sync::{Arc, Mutex, OnceLock};
 
