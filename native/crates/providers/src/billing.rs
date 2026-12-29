@@ -10,7 +10,7 @@ use ib_core::{Result, Settings, py};
 use serde_json::{Value, json};
 
 use crate::http::{Http, Reply};
-use crate::values::{sum, truthy};
+use crate::values::truthy;
 
 const OPENAI_DASHBOARD: &str = "https://platform.openai.com/usage";
 const XAI_DASHBOARD: &str = "https://console.x.ai/team/default/billing";
@@ -101,7 +101,7 @@ impl Billing {
             query.retain(|(name, _)| *name != "page");
             query.push(("page", crate::values::text(&page["next_page"])));
         }
-        Ok(sum(amounts).max(0.0))
+        Ok(py::sum(amounts).max(0.0))
     }
 
     fn grok(&self, now: DateTime<Utc>) -> Value {
