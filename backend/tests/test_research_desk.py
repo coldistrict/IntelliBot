@@ -252,8 +252,8 @@ def test_usage_accounts_for_provider_billing_and_cached_input(monkeypatch):
     monkeypatch.setattr(settings, "openai_output_usd_per_million", 4.5)
     payload = {"usage": {"prompt_tokens_details": {"cached_tokens": 500}}}
     assert estimate_cost("openai", 1000, 100, payload) == pytest.approx(0.0008625)
-    assert estimate_cost("xai", 1000, 100, {}) == pytest.approx(0.0015)
-    assert estimate_cost("xai", 200000, 100, {}) == pytest.approx(0.5005)
+    assert estimate_cost("xai", 1000, 100, {}) == pytest.approx(0.0026)
+    assert estimate_cost("xai", 200000, 100, {}) == pytest.approx(0.8012)
     assert estimate_cost("xai", 12, 5, {"usage": {"cost_in_usd_ticks": "90000000"}}) == 0.009
 
 

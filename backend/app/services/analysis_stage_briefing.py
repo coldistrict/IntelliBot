@@ -24,7 +24,7 @@ from app.services.analysis_progress import mark_stage_complete, mark_stage_runni
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
-    from app.models import Factor
+    from app.models import FactClaim, Factor
     from app.services.analysis_pipeline import AnalysisProcessor, RetrievalResult, ScoreOutcome
 
 
@@ -37,6 +37,7 @@ def run_briefing_stage(
     rule_parse: RuleParse,
     analysis_run: AnalysisRun,
     retrieval_result: "RetrievalResult",
+    facts: list["FactClaim"],
     factors: list["Factor"],
     score_outcome: "ScoreOutcome",
 ) -> None:
@@ -58,6 +59,17 @@ def run_briefing_stage(
         factors,
         score_outcome.priced_in_risk,
         retrieval_result.social_intel_summary,
+    )
+    # Independent evidence-only read, produced without market context so the
+    # scoreboard can compare the model against the market on resolved runs. It is
+    # the last model step, so its calls cannot use up the run limits that the
+    # headline forecast and brief depend on.
+    score_outcome.blind_p_hat = processor.blind_probability_estimate(
+        session,
+        rule_parse,
+        retrieval_result.source_contexts,
+        facts,
+        factors,
     )
 
     mark_stage_complete(

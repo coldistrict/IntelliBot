@@ -22,6 +22,7 @@ from app.models.enums import (
     TemplateKey,
 )
 from app.services.analysis_progress import initial_progress_payload
+from app.services.pipeline_models import BLIND_PROMPT_VERSION
 
 
 def _seed_market(
@@ -64,6 +65,7 @@ def _seed_completed_run(
     no_exec_price: float | None = None,
     template: TemplateKey = TemplateKey.OFFICIAL_EVENT,
     blind_p_hat: float | None = None,
+    blind_version: str = BLIND_PROMPT_VERSION,
 ) -> AnalysisRun:
     now = datetime.now(UTC)
     request = AnalysisRequest(
@@ -133,7 +135,7 @@ def _seed_completed_run(
             market_id=market.id if market else None,
             published_at=now,
             model_version="test-model",
-            prompt_versions_json={},
+            prompt_versions_json={"blind_probability": blind_version},
             market_snapshot_json={},
             quality_state=RunQualityEnum.CLEAN,
             attempt_reason=AttemptReasonEnum.ORIGINAL,
@@ -352,6 +354,32 @@ def test_scoreboard_scores_blind_read_as_fifth_view(client, session_factory: ses
     # (0.9 - 1)^2 = 0.01
     assert summary["avg_blind_brier"] == 0.01
     assert payload["resolved"][0]["blind_brier"] == 0.01
+    assert summary["earlier_blind_runs"] == 0
+    assert summary["avg_earlier_blind_brier"] is None
+
+
+def test_scoreboard_keeps_earlier_blind_versions_out_of_the_current_average(
+    client, session_factory: sessionmaker[Session]
+):
+    with session_factory() as session:
+        market = _seed_market(
+            session, polymarket_id="402", title="Two versions", resolved_outcome="yes"
+        )
+        _seed_completed_run(session, market=market, p_hat=0.8, blind_p_hat=0.9)
+        for p_yes in (0.5, 0.7):
+            _seed_completed_run(
+                session,
+                market=market,
+                p_hat=0.8,
+                blind_p_hat=p_yes,
+                blind_version="blind_probability_v1",
+            )
+
+    summary = client.get("/api/calibration/scoreboard").json()["summary"]
+
+    assert (summary["blind_runs"], summary["avg_blind_brier"]) == (1, 0.01)
+    # (0.25 + 0.09) / 2
+    assert (summary["earlier_blind_runs"], summary["avg_earlier_blind_brier"]) == (2, 0.17)
 
 
 def test_scoreboard_empty_state(client):

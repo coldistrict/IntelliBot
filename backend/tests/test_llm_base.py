@@ -1,5 +1,7 @@
 import json
 import logging
+from itertools import count
+from threading import Barrier
 
 import pytest
 from pydantic import BaseModel, Field
@@ -128,3 +130,86 @@ def test_generate_structured_raises_provider_error_when_ledger_write_fails(
             schema_model=SimpleDraft,
         )
     session.close()
+
+
+def _samples(client: StructuredChatClient, session, **overrides) -> list[SimpleDraft]:
+    return client.generate_samples(
+        **{
+            "session": session,
+            "task_name": "blind_probability",
+            "prompt_version": "v2",
+            "system_prompt": "s",
+            "user_prompt": "u",
+            "schema_model": SimpleDraft,
+            "count": 5,
+            "reasoning_effort": "medium",
+            **overrides,
+        }
+    )
+
+
+def test_generate_samples_are_separate_reasoned_calls_with_their_own_cache(
+    session_factory, monkeypatch
+):
+    client = _client()
+    sent: list[dict] = []
+    all_started = Barrier(5, timeout=5)
+
+    def post(path, payload):
+        all_started.wait()  # Breaks unless all five requests are in flight together.
+        sent.append(payload)
+        return _chat_payload(SimpleDraft(value=str(len(sent))))
+
+    monkeypatch.setattr(client, "_post_json", post)
+    with session_factory() as session:
+        first = _samples(client, session)
+        assert len(first) == len(sent) == 5
+        assert all(item["reasoning_effort"] == "medium" for item in sent)
+        assert all("temperature" not in item for item in sent)
+
+        again = _samples(client, session)
+        assert len(sent) == 5
+        assert sorted(d.value for d in again) == sorted(d.value for d in first)
+
+
+def test_generate_samples_keeps_successes_and_records_every_call(session_factory, monkeypatch):
+    client = _client()
+    order = count()
+
+    def post(path, payload):
+        if next(order) < 2:
+            raise ValueError("provider hiccup")
+        return _chat_payload(SimpleDraft(value="ok"))
+
+    monkeypatch.setattr(client, "_post_json", post)
+    recorded: list[dict] = []
+    monkeypatch.setattr(
+        llm_base, "record_model_call", lambda session, **kwargs: recorded.append(kwargs)
+    )
+    with session_factory() as session:
+        assert len(_samples(client, session)) == 3
+    modes = [item["result_mode"].value for item in recorded]
+    assert sorted(modes) == ["failed", "failed", "model", "model", "model"]
+    assert {item["prompt_version"] for item in recorded} == {"v2"}
+
+
+def test_generate_structured_uses_low_reasoning_and_no_temperature(session_factory, monkeypatch):
+    client = _client()
+    sent: list[dict] = []
+
+    def post(path, payload):
+        sent.append(payload)
+        return _chat_payload(SimpleDraft(value="ok"))
+
+    monkeypatch.setattr(client, "_post_json", post)
+    with session_factory() as session:
+        client.generate_structured(
+            session=session,
+            task_name="rule_parse",
+            prompt_version="rule_parse_v1",
+            system_prompt="s",
+            user_prompt="u",
+            schema_model=SimpleDraft,
+        )
+    assert sent[0]["reasoning_effort"] == "low"
+    assert "temperature" not in sent[0]

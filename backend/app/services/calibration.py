@@ -17,6 +17,7 @@ from app.schemas.calibration import (
     ScoreboardSummary,
     SliceStats,
 )
+from app.services.pipeline_models import BLIND_PROMPT_VERSION
 
 VIRTUAL_STAKE = 100.0
 MIN_EXECUTABLE_PRICE = 0.001
@@ -141,6 +142,11 @@ def _resolved_row(
         user_before_brier=_journal_brier(run, JournalEventTypeEnum.BEFORE, outcome_value),
         user_after_brier=_journal_brier(run, JournalEventTypeEnum.AFTER, outcome_value),
         blind_brier=blind_brier,
+        blind_prompt_version=(
+            forecast.prompt_versions_json.get("blind_probability")
+            if blind_brier is not None
+            else None
+        ),
     )
 
 
@@ -210,7 +216,13 @@ def _summarize(
     trades = [row for row in resolved_rows if row.trade_pnl is not None]
     user_before_briers = [row.user_before_brier for row in resolved_rows if row.user_before_brier is not None]
     user_after_briers = [row.user_after_brier for row in resolved_rows if row.user_after_brier is not None]
-    blind_briers = [row.blind_brier for row in resolved_rows if row.blind_brier is not None]
+    # Averages from different blind-read versions are not comparable.
+    blind_briers: list[float] = []
+    earlier_blind_briers: list[float] = []
+    for row in resolved_rows:
+        if row.blind_brier is not None:
+            current = row.blind_prompt_version == BLIND_PROMPT_VERSION
+            (blind_briers if current else earlier_blind_briers).append(row.blind_brier)
 
     model_wins = sum(1 for model, market in head_to_head if model < market)
     total_pnl = round(sum(row.trade_pnl for row in trades if row.trade_pnl is not None), 2)
@@ -242,6 +254,8 @@ def _summarize(
         avg_user_after_brier=_average(user_after_briers),
         blind_runs=len(blind_briers),
         avg_blind_brier=_average(blind_briers),
+        earlier_blind_runs=len(earlier_blind_briers),
+        avg_earlier_blind_brier=_average(earlier_blind_briers),
     )
 
 

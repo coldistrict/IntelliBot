@@ -3,8 +3,10 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from time import perf_counter
-from typing import Any, TypeVar
+from typing import Any, Generic, TypeVar
 
 import httpx
 from pydantic import BaseModel
@@ -13,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.services.model_cache import get_cached_response, hash_payload, store_cached_response
 from app.models.enums import ExecutionResultModeEnum
 from app.services.analysis_execution import enforce_run_budget, record_model_call
+from app.services.parallel_calls import waiting_for_provider
 
 SchemaT = TypeVar("SchemaT", bound=BaseModel)
 
@@ -38,6 +41,21 @@ def _openai_strict_json_schema(schema: dict[str, Any]) -> dict[str, Any]:
         return normalized
 
     return normalize(schema)
+
+
+@dataclass(frozen=True)
+class _CallKey:
+    task_name: str
+    prompt_version: str
+    input_hash: str
+
+
+@dataclass(frozen=True)
+class _Attempt(Generic[SchemaT]):
+    seconds: float
+    response_payload: dict[str, Any] | None
+    parsed: SchemaT | None = None
+    error: Exception | None = None
 
 
 class StructuredChatClient:
@@ -71,84 +89,171 @@ class StructuredChatClient:
         system_prompt: str,
         user_prompt: str,
         schema_model: type[SchemaT],
-        temperature: float = 0.1,
+        reasoning_effort: str = "low",
     ) -> SchemaT:
         if not self.is_configured:
             raise RuntimeError(f"{self.provider} client is not configured.")
 
         schema = _openai_strict_json_schema(schema_model.model_json_schema())
-        input_payload = {
-            "system_prompt": system_prompt,
-            "user_prompt": user_prompt,
-            "schema_name": schema_model.__name__,
-            "schema": schema,
-        }
-        input_hash = hash_payload(input_payload)
-        cached = get_cached_response(
-            session,
-            provider=self.provider,
-            model=self.model,
-            task_name=task_name,
-            prompt_version=prompt_version,
-            input_hash=input_hash,
+        input_hash = hash_payload(
+            {
+                "system_prompt": system_prompt,
+                "user_prompt": user_prompt,
+                "schema_name": schema_model.__name__,
+                "schema": schema,
+            }
         )
+        call = _CallKey(task_name, prompt_version, input_hash)
+        cached = self._cached_result(session, call)
         if cached is not None:
-            try:
-                record_model_call(
-                    session,
-                    provider=self.provider,
-                    model=self.model,
-                    task_name=task_name,
-                    prompt_version=prompt_version,
-                    result_mode=ExecutionResultModeEnum.MODEL,
-                    started_at=perf_counter(),
-                    cache_hit=True,
-                )
-            except Exception:
-                session.rollback()
-                logger.exception(
-                    "Could not record cached %s call for %s in the ledger.",
-                    self.provider,
-                    task_name,
-                )
             return schema_model.model_validate(cached)
 
         enforce_run_budget(session, task_name=task_name)
 
-        payload = {
+        payload = self._chat_payload(
+            system_prompt, user_prompt, schema_model.__name__, schema, reasoning_effort
+        )
+        return self._save_attempt(session, call, self._attempt(payload, schema_model))
+
+    def generate_samples(
+        self,
+        *,
+        session: Session,
+        task_name: str,
+        prompt_version: str,
+        system_prompt: str,
+        user_prompt: str,
+        schema_model: type[SchemaT],
+        count: int,
+        reasoning_effort: str,
+    ) -> list[SchemaT]:
+        """Ask one question several times at once and return the answers that succeeded.
+
+        Each sample has its own cache entry and ledger row. The session is not
+        thread-safe, so worker threads only make the HTTP requests.
+        """
+        if not self.is_configured:
+            raise RuntimeError(f"{self.provider} client is not configured.")
+
+        schema = _openai_strict_json_schema(schema_model.model_json_schema())
+        payload = self._chat_payload(
+            system_prompt, user_prompt, schema_model.__name__, schema, reasoning_effort
+        )
+        results: list[SchemaT] = []
+        missing: list[_CallKey] = []
+        for sample in range(count):
+            call = _CallKey(
+                task_name, prompt_version, hash_payload({**payload, "sample": sample})
+            )
+            cached = self._cached_result(session, call)
+            if cached is None:
+                missing.append(call)
+            else:
+                results.append(schema_model.model_validate(cached))
+        if not missing:
+            return results
+
+        enforce_run_budget(session, task_name=task_name)
+        with ThreadPoolExecutor(max_workers=len(missing)) as executor:
+            attempts = list(
+                executor.map(lambda _: self._attempt(payload, schema_model), missing)
+            )
+        for call, attempt in zip(missing, attempts, strict=True):
+            try:
+                results.append(self._save_attempt(session, call, attempt))
+            except Exception as exc:
+                logger.warning(
+                    "One %s sample for %s failed (%s).",
+                    self.provider,
+                    task_name,
+                    type(exc).__name__,
+                )
+        return results
+
+    def _chat_payload(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        schema_name: str,
+        schema: dict[str, Any],
+        reasoning_effort: str,
+    ) -> dict[str, Any]:
+        # Reasoning models reject temperature, so it is never sent.
+        return {
             "model": self.model,
-            "temperature": temperature,
+            "reasoning_effort": reasoning_effort,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
             "response_format": {
                 "type": "json_schema",
-                "json_schema": {
-                    "name": schema_model.__name__,
-                    "strict": True,
-                    "schema": schema,
-                },
+                "json_schema": {"name": schema_name, "strict": True, "schema": schema},
             },
         }
+
+    def _attempt(
+        self, payload: Mapping[str, Any], schema_model: type[SchemaT]
+    ) -> _Attempt[SchemaT]:
         started_at = perf_counter()
         response_payload = None
         try:
-            response_payload = self._post_json("/chat/completions", payload)
+            with waiting_for_provider():
+                response_payload = self._post_json("/chat/completions", payload)
             content = self._extract_content(response_payload)
             parsed = schema_model.model_validate_json(content)
         except Exception as exc:
+            return _Attempt(perf_counter() - started_at, response_payload, error=exc)
+        return _Attempt(perf_counter() - started_at, response_payload, parsed=parsed)
+
+    def _cached_result(self, session: Session, call: _CallKey) -> dict[str, Any] | None:
+        cached = get_cached_response(
+            session,
+            provider=self.provider,
+            model=self.model,
+            task_name=call.task_name,
+            prompt_version=call.prompt_version,
+            input_hash=call.input_hash,
+        )
+        if cached is None:
+            return None
+        try:
+            record_model_call(
+                session,
+                provider=self.provider,
+                model=self.model,
+                task_name=call.task_name,
+                prompt_version=call.prompt_version,
+                result_mode=ExecutionResultModeEnum.MODEL,
+                started_at=perf_counter(),
+                cache_hit=True,
+            )
+        except Exception:
+            session.rollback()
+            logger.exception(
+                "Could not record cached %s call for %s in the ledger.",
+                self.provider,
+                call.task_name,
+            )
+        return cached
+
+    def _save_attempt(
+        self, session: Session, call: _CallKey, attempt: _Attempt[SchemaT]
+    ) -> SchemaT:
+        started_at = perf_counter() - attempt.seconds
+        if attempt.parsed is None:
+            error = attempt.error or RuntimeError("LLM call returned no result.")
             try:
                 record_model_call(
                     session,
                     provider=self.provider,
                     model=self.model,
-                    task_name=task_name,
-                    prompt_version=prompt_version,
+                    task_name=call.task_name,
+                    prompt_version=call.prompt_version,
                     result_mode=ExecutionResultModeEnum.FAILED,
                     started_at=started_at,
-                    error=exc,
-                    response_payload=response_payload,
+                    error=error,
+                    response_payload=attempt.response_payload,
                 )
             except Exception:
                 # Keep the original provider error as the stage outcome; a ledger
@@ -157,28 +262,28 @@ class StructuredChatClient:
                 logger.exception(
                     "Could not record failed %s call for %s in the ledger.",
                     self.provider,
-                    task_name,
+                    call.task_name,
                 )
-            raise
+            raise error
         try:
             record_model_call(
                 session,
                 provider=self.provider,
                 model=self.model,
-                task_name=task_name,
-                prompt_version=prompt_version,
+                task_name=call.task_name,
+                prompt_version=call.prompt_version,
                 result_mode=ExecutionResultModeEnum.MODEL,
                 started_at=started_at,
-                response_payload=response_payload,
+                response_payload=attempt.response_payload,
             )
             store_cached_response(
                 session,
                 provider=self.provider,
                 model=self.model,
-                task_name=task_name,
-                prompt_version=prompt_version,
-                input_hash=input_hash,
-                output_json=parsed.model_dump(mode="json"),
+                task_name=call.task_name,
+                prompt_version=call.prompt_version,
+                input_hash=call.input_hash,
+                output_json=attempt.parsed.model_dump(mode="json"),
             )
             session.commit()
         except Exception:
@@ -189,9 +294,9 @@ class StructuredChatClient:
                 "%s call for %s succeeded but persisting its ledger/cache rows failed; "
                 "continuing with the model result.",
                 self.provider,
-                task_name,
+                call.task_name,
             )
-        return parsed
+        return attempt.parsed
 
     def _post_json(self, path: str, payload: Mapping[str, Any]) -> dict[str, Any]:
         headers = {

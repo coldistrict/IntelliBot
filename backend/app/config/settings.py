@@ -38,12 +38,12 @@ class Settings(BaseSettings):
     openai_base_url: str = "https://api.openai.com/v1"
     xai_base_url: str = "https://api.x.ai/v1"
     xai_management_base_url: str = "https://management-api.x.ai"
-    openai_model: str = "gpt-5.4-mini"
-    openai_input_usd_per_million: float = Field(default=0.75, ge=0, allow_inf_nan=False)
-    openai_cached_usd_per_million: float = Field(default=0.075, ge=0, allow_inf_nan=False)
-    openai_output_usd_per_million: float = Field(default=4.50, ge=0, allow_inf_nan=False)
+    openai_model: str = "gpt-6.2-sol"
+    openai_input_usd_per_million: float = Field(default=2.00, ge=0, allow_inf_nan=False)
+    openai_cached_usd_per_million: float = Field(default=0.10, ge=0, allow_inf_nan=False)
+    openai_output_usd_per_million: float = Field(default=10.00, ge=0, allow_inf_nan=False)
     xai_social_model: str = Field(
-        default="grok-4-1-fast-non-reasoning",
+        default="grok-4.7",
         validation_alias=AliasChoices("xai_social_model", "xai_model"),
     )
     llm_timeout_seconds: float = 45.0
@@ -55,7 +55,7 @@ class Settings(BaseSettings):
     outcome_refresh_interval_minutes: int = 60
     outcome_refresh_cooldown_seconds: int = 30
     outcome_refresh_startup_retry_seconds: int = 15
-    max_run_calls: int = 120
+    max_run_calls: int = 200
     max_run_tokens: int = 500_000
     max_run_cost_usd: float = 5.0
     max_run_wall_seconds: int = 600

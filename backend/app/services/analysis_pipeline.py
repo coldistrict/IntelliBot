@@ -69,6 +69,7 @@ from app.services.analysis_execution import (
 )
 from app.models.enums import ExecutionResultModeEnum
 from app.services.pipeline_models import (
+    BLIND_PROMPT_VERSION,
     BlindProbabilityDraft,
     BriefDraft,
     EvidenceAdjudicationDraft,
@@ -112,6 +113,7 @@ from app.services.analysis_progress import (
     mark_stage_running,
     mark_stage_skipped,
 )
+from app.services.parallel_calls import map_parallel
 from app.services.prompt_loader import load_prompt
 from app.services.market_matching import assess_market_match, rank_market_matches
 from app.services.deadline_policy import deadline_uncertainty_adjustment
@@ -666,6 +668,9 @@ SEARCH_LIMIT = 4
 LIVE_SOCIAL_LIMIT = 6
 SOCIAL_FACTOR_TIERS = {SourceTierEnum.OFFICIAL_SOCIAL, SourceTierEnum.HIGH_TRUST_SOCIAL}
 MAX_GROUNDED_CONTEXTS = 12
+BLIND_SAMPLES = 5
+BLIND_MIN_SAMPLES = 3
+BLIND_REASONING_EFFORT = "medium"
 MAX_DOCUMENT_CHARS = 18000
 TARGET_PASSAGE_CHARS = 900
 MIN_PASSAGE_CHARS = 160
@@ -797,6 +802,7 @@ class AnalysisProcessor:
                     rule_parse=rule_parse,
                     analysis_run=analysis_run,
                     retrieval_result=retrieval_result,
+                    facts=facts,
                     factors=factors,
                     score_outcome=score_outcome,
                 )
@@ -1879,13 +1885,16 @@ class AnalysisProcessor:
         session.add(request)
         session.commit()
 
-        extracted_fact_inputs: list[tuple[SourceContext, int, ExtractedFactDraft]] = []
-        for context in source_contexts:
-            extracted_facts = self._extract_facts_for_source(
+        extracted_by_source = map_parallel(
+            lambda context: self._extract_facts_for_source(
                 session,
                 rule_parse=rule_parse,
                 source_context=context,
-            )
+            ),
+            source_contexts,
+        )
+        extracted_fact_inputs: list[tuple[SourceContext, int, ExtractedFactDraft]] = []
+        for context, extracted_facts in zip(source_contexts, extracted_by_source, strict=True):
             for index, fact_draft in enumerate(extracted_facts):
                 extracted_fact_inputs.append((context, index, fact_draft))
 
@@ -1902,14 +1911,19 @@ class AnalysisProcessor:
         session.add(request)
         session.commit()
 
-        facts: list[FactClaim] = []
-        for context, index, fact_draft in extracted_fact_inputs:
-            verification = self._verify_fact(
+        verifications = map_parallel(
+            lambda fact_input: self._verify_fact(
                 session,
                 rule_parse=rule_parse,
-                source_context=context,
-                fact=fact_draft,
-            )
+                source_context=fact_input[0],
+                fact=fact_input[2],
+            ),
+            extracted_fact_inputs,
+        )
+        facts: list[FactClaim] = []
+        for (context, index, fact_draft), verification in zip(
+            extracted_fact_inputs, verifications, strict=True
+        ):
             matched_passage = self._best_matching_passage(
                 context,
                 fact_draft.normalized_fact,
@@ -1941,6 +1955,13 @@ class AnalysisProcessor:
         session.commit()
         return facts
 
+    @staticmethod
+    def _facts_with_sources(
+        session: Session, facts: list[FactClaim]
+    ) -> list[tuple[FactClaim, Source]]:
+        pairs = ((fact, session.get(Source, fact.source_id)) for fact in facts)
+        return [(fact, source) for fact, source in pairs if source is not None]
+
     def _classify_evidence_roles(
         self,
         session: Session,
@@ -1957,17 +1978,18 @@ class AnalysisProcessor:
         session.add(request)
         session.commit()
 
-        role_counts: Counter[str] = Counter()
-        for fact in facts:
-            source = session.get(Source, fact.source_id)
-            if source is None:
-                continue
-            classification = self._classify_fact_role(
+        sourced_facts = self._facts_with_sources(session, facts)
+        classifications = map_parallel(
+            lambda sourced_fact: self._classify_fact_role(
                 session=session,
                 rule_parse=rule_parse,
-                source=source,
-                fact=fact,
-            )
+                source=sourced_fact[1],
+                fact=sourced_fact[0],
+            ),
+            sourced_facts,
+        )
+        role_counts: Counter[str] = Counter()
+        for (fact, source), classification in zip(sourced_facts, classifications, strict=True):
             fact.evidence_role = self._normalize_evidence_role(
                 rule_parse=rule_parse,
                 source=source,
@@ -2004,19 +2026,20 @@ class AnalysisProcessor:
         session.add(request)
         session.commit()
 
+        sourced_facts = self._facts_with_sources(session, facts)
+        mappings = map_parallel(
+            lambda sourced_fact: self._map_fact_to_factor(
+                rule_parse,
+                sourced_fact[1],
+                sourced_fact[0],
+                session=session,
+            ),
+            sourced_facts,
+        )
         seen_groups: Counter[str] = Counter()
         factors: list[Factor] = []
 
-        for fact in facts:
-            source = session.get(Source, fact.source_id)
-            if source is None:
-                continue
-            mapping = self._map_fact_to_factor(
-                rule_parse,
-                source,
-                fact,
-                session=session,
-            )
+        for (fact, source), mapping in zip(sourced_facts, mappings, strict=True):
             seen_groups[fact.uniqueness_group or ""] += 1
             uniqueness_multiplier = (
                 1.0
@@ -2156,7 +2179,8 @@ class AnalysisProcessor:
         The market object is deliberately absent from this method so prices can
         never leak into the prompt. The estimate is recorded per run so the
         scoreboard can eventually compare it against the market on resolved
-        questions; it never feeds p_hat or the recommendation.
+        questions; it never feeds p_hat or the recommendation. It averages several
+        reasoned answers because a single one varies from call to call.
         """
         if not self.openai_client.is_configured:
             return None
@@ -2196,18 +2220,25 @@ class AnalysisProcessor:
             ]
         )
         try:
-            draft = self.openai_client.generate_structured(
+            drafts = self.openai_client.generate_samples(
                 session=session,
                 task_name="blind_probability",
-                prompt_version="blind_probability_v1",
+                prompt_version=BLIND_PROMPT_VERSION,
                 system_prompt=(
                     "You are an independent probabilistic forecaster. "
                     "Return calibrated JSON only."
                 ),
                 user_prompt=prompt,
                 schema_model=BlindProbabilityDraft,
-                temperature=0.2,
+                count=BLIND_SAMPLES,
+                reasoning_effort=BLIND_REASONING_EFFORT,
             )
+            if len(drafts) < BLIND_MIN_SAMPLES:
+                raise RuntimeError("Too few blind estimates succeeded to average.")
+        except RunBudgetExceeded:
+            # The ledger already has the reason. An optional estimate must not
+            # fail a run whose headline forecast and brief are finished.
+            return None
         except Exception as fallback_error:
             record_fallback(
                 session,
@@ -2217,7 +2248,8 @@ class AnalysisProcessor:
                 error=fallback_error,
             )
             return None
-        return round(min(max(draft.p_yes, 0.001), 0.999), 4)
+        average = sum(draft.p_yes for draft in drafts) / len(drafts)
+        return round(min(max(average, 0.001), 0.999), 4)
 
     def _score_analysis(
         self,
@@ -2381,7 +2413,6 @@ class AnalysisProcessor:
                     system_prompt="Return concise JSON only.",
                     user_prompt=prompt,
                     schema_model=BriefDraft,
-                    temperature=0.2,
                 )
             except Exception as exc:
                 fallback_error = exc

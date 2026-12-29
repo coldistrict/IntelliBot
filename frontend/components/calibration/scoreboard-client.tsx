@@ -230,6 +230,8 @@ export function ScoreboardClient() {
             {([
               ["Model · all forecasts", summary.avg_model_brier, summary.scored_runs],
               ["Model · blind read", summary.avg_blind_brier, summary.blind_runs],
+              ...(summary.earlier_blind_runs
+                ? [["Model · earlier blind read", summary.avg_earlier_blind_brier, summary.earlier_blind_runs] as const] : []),
               ["Model · head-to-head", summary.head_to_head_model_brier, summary.head_to_head_runs],
               ["Market · head-to-head", summary.head_to_head_market_brier, summary.head_to_head_runs],
               ["You · before research", summary.avg_user_before_brier, summary.user_before_runs],

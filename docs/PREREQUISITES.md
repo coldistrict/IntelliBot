@@ -47,9 +47,9 @@ Billing credentials are unnecessary for research. **Settings** can request billi
 
 One analysis can make many calls, including separate judgments for individual facts. Rerunning starts another attempt. On startup the backend can requeue unfinished requests. With keys configured, this can incur charges. Public resolution checks run on startup and hourly by default. Set `OUTCOME_REFRESH_ENABLED=false` to disable scheduled checks. **Check for resolutions** remains available.
 
-The [execution ledger](../backend/app/services/analysis_execution.py) estimates cost from recorded model usage. Local cache hits add no model charge. The OpenAI rates in `.env.example` are configurable per million tokens. Update all three when changing models. xAI uses reported cost when available and fallback rates otherwise. Separate search charges and calls missing usage can be absent.
+The [execution ledger](../backend/app/services/analysis_execution.py) estimates cost from recorded model usage. Local cache hits add no model charge. The OpenAI rates in `.env.example` are configurable per million tokens. Update all three when changing models. Both chat models must support reasoning, because requests set a reasoning effort and no temperature. xAI uses reported cost when available and fallback rates otherwise. Separate search charges and calls missing usage can be absent.
 
-The default per-run checks are 120 model calls, 500,000 tokens, $5 estimated model spend and 600 seconds. Configure `MAX_RUN_CALLS`, `MAX_RUN_TOKENS`, `MAX_RUN_COST_USD` and `MAX_RUN_WALL_SECONDS` locally. Checks use recorded usage before another model call. A last call can exceed a limit. Use provider-side controls for spending limits.
+The default per-run checks are 200 model calls, 500,000 tokens, $5 estimated model spend and 600 seconds. Configure `MAX_RUN_CALLS`, `MAX_RUN_TOKENS`, `MAX_RUN_COST_USD` and `MAX_RUN_WALL_SECONDS` locally. Checks use recorded usage before another model call. Up to six evidence calls run at once, so the last few can exceed a limit. Use provider-side controls for spending limits.
 
 ## Verification
 
