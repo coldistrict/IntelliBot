@@ -94,7 +94,7 @@ fn mark_failed(database: &Arc<Database>, id: i32) -> Result<()> {
     let mut s = database.session()?;
     let Some(mut request) = AnalysisRequest::find(&mut s, id)? else { return Ok(()) };
     let stage = request.current_stage.clone().filter(|key| progress::stage_by_key(key).is_some());
-    let reason = "An internal error stopped the analysis. Check the backend and provider settings.";
+    let reason = progress::INTERNAL_ERROR;
     progress::failed(&mut request, stage.as_deref().unwrap_or("normalize"), reason);
     request.status = RequestStatus::Failed;
     request.error_message = Some(reason.into());

@@ -28,7 +28,6 @@ private struct KeysPane: View {
     @State private var saved: [String: String] = [:]
     @State private var typed: [String: String] = [:]
     @State private var problem: String?
-    @State private var note: String?
     @State private var hasChanged = false
 
     var body: some View {
@@ -42,12 +41,7 @@ private struct KeysPane: View {
                     .foregroundStyle(.secondary)
             }
             if let problem { Notice(text: problem) }
-            if let note { Text(note).foregroundStyle(.secondary) }
             HStack {
-                if Keys.oldFile != nil {
-                    Button("Copy Keys From the Old App", action: copy)
-                        .help("Saves the old app’s keys that are not in the Keychain yet")
-                }
                 Spacer()
                 Button("Revert") { typed = saved }.disabled(typed == saved)
                 Button("Save", action: save).keyboardShortcut(.defaultAction).disabled(typed == saved)
@@ -72,18 +66,8 @@ private struct KeysPane: View {
         typed = saved
     }
 
-    private func copy() {
-        let result = Keys.copyFromOldApp()
-        (problem, note) = (result.problem, result.problem == nil ? Keys.summary(result.copied) : nil)
-        if !result.copied.isEmpty { hasChanged = true }
-        // Keep what was typed but not saved yet.
-        let edits = typed.filter { $0.value != saved[$0.key] }
-        read()
-        typed.merge(edits) { _, edit in edit }
-    }
-
     private func save() {
-        (problem, note) = (nil, nil)
+        problem = nil
         for key in Keys.names {
             let value = (typed[key.name] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard value != saved[key.name] else { continue }

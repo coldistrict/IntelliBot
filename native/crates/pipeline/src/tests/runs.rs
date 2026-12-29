@@ -165,10 +165,7 @@ fn a_failure_is_explained_without_its_details() {
     let failed = request(&db, id);
     assert_eq!(failed.status, RequestStatus::Failed);
     assert_eq!(failed.current_stage.as_deref(), Some("market_lookup"));
-    assert_eq!(
-        failed.error_message.as_deref(),
-        Some("An internal error stopped the analysis. Check the backend and provider settings.")
-    );
+    assert_eq!(failed.error_message.as_deref(), Some(progress::INTERNAL_ERROR));
     assert_eq!(failed.progress_json["stages"]["market_lookup"]["status"], "failed");
     assert!(!failed.progress_json.to_string().contains("secret"));
 

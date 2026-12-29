@@ -1,4 +1,4 @@
-//! Settings from, in order: the app (Keychain keys), the environment, the `.env` file, defaults.
+//! Settings from, in order: the app (Keychain keys), the environment, the settings file, defaults.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -27,7 +27,6 @@ pub struct Settings {
     pub llm_timeout_seconds: f64,
     pub polymarket_gamma_base_url: String,
     pub polymarket_data_base_url: String,
-    pub premium_session_state_path: Option<String>,
     pub outcome_refresh_enabled: bool,
     pub outcome_refresh_interval_minutes: u64,
     pub outcome_refresh_cooldown_seconds: u64,
@@ -66,7 +65,7 @@ impl Settings {
     /// `overrides` wins over everything else. A missing file counts as empty.
     pub fn load(overrides: &HashMap<String, String>, file: Option<&Path>) -> Self {
         let text = file.and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default();
-        let file = parse_env_file(&text);
+        let file = parse_file(&text);
         Self::from_source(|name| {
             overrides
                 .get(name)
@@ -107,7 +106,6 @@ impl Settings {
             llm_timeout_seconds: number(optional("LLM_TIMEOUT_SECONDS"), 45.0, |v| *v > 0.0),
             polymarket_gamma_base_url: text("POLYMARKET_GAMMA_BASE_URL", "https://gamma-api.polymarket.com"),
             polymarket_data_base_url: text("POLYMARKET_DATA_BASE_URL", "https://data-api.polymarket.com/v2"),
-            premium_session_state_path: optional("PREMIUM_SESSION_STATE_PATH"),
             outcome_refresh_enabled: !matches!(
                 text("OUTCOME_REFRESH_ENABLED", "true").to_lowercase().as_str(),
                 "false" | "0" | "no" | "off" | "f" | "n"
@@ -141,7 +139,7 @@ fn number<T: std::str::FromStr>(value: Option<String>, default: T, valid: impl F
     value.and_then(|text| text.parse().ok()).filter(valid).unwrap_or(default)
 }
 
-fn parse_env_file(text: &str) -> HashMap<String, String> {
+fn parse_file(text: &str) -> HashMap<String, String> {
     let mut values = HashMap::new();
     for line in text.lines() {
         let line = line.trim();
@@ -167,11 +165,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_env_file_is_read_like_python_reads_it() {
-        let file = parse_env_file(
-            "# note\nAPP_NAME=\"Polymarket Copilot v1\"\nexport A='x # y'\nB=1 # one\nEMPTY=\nurl=a=b\n",
-        );
-        assert_eq!(file["APP_NAME"], "Polymarket Copilot v1");
+    fn a_settings_file_may_hold_quotes_and_notes() {
+        let file = parse_file("# note\nNAME=\"two words\"\nexport A='x # y'\nB=1 # one\nEMPTY=\nurl=a=b\n");
+        assert_eq!(file["NAME"], "two words");
         assert_eq!(file["A"], "x # y");
         assert_eq!(file["B"], "1");
         assert_eq!(file["EMPTY"], "");

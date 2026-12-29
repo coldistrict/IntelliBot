@@ -65,7 +65,7 @@ impl Drop for TestDb {
     }
 }
 
-/// Settings from these values only. The environment and `.env` cannot reach a test.
+/// Settings from these values only. The environment cannot reach a test.
 pub fn settings(values: &[(&str, &str)]) -> Arc<Settings> {
     let values: HashMap<_, _> = values.iter().copied().collect();
     Arc::new(Settings::from_source(|name| values.get(name).map(|value| value.to_string())))

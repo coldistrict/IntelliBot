@@ -150,6 +150,9 @@ pub fn failed(request: &mut AnalysisRequest, key: &str, note: &str) {
     mark(request, key, "failed", note);
 }
 
+pub const INTERNAL_ERROR: &str =
+    "An internal error stopped the analysis. Check the log and the provider settings.";
+
 /// Old requests may contain a raw error, including SQL parameters. Never show those.
 pub fn public_failure_note(note: Option<&str>) -> Option<String> {
     const PRIVATE: &[&str] = &[
@@ -170,9 +173,9 @@ pub fn public_failure_note(note: Option<&str>) -> Option<String> {
     let note = note?;
     let lowered = note.to_lowercase();
     let text = if lowered.contains("undefinedcolumn") || lowered.contains("no such column") {
-        "A database column was missing when this analysis ran. Check migrations before retrying."
+        "A database column was missing when this analysis ran."
     } else if PRIVATE.iter().any(|marker| lowered.contains(marker)) {
-        "An internal error stopped the analysis. Check the backend and provider settings."
+        INTERNAL_ERROR
     } else {
         note
     };

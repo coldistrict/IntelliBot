@@ -165,7 +165,7 @@ impl Processor {
             Error::MarketSelection(reason) | Error::Budget(reason) => reason.clone(),
             _ => {
                 log(format!("Request {request_id} failed in {stage} ({}).", error.class()));
-                "An internal error stopped the analysis. Check the backend and provider settings.".into()
+                progress::INTERNAL_ERROR.into()
             }
         };
         progress::failed(&mut request, stage, &reason);

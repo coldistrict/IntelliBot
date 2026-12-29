@@ -58,13 +58,8 @@ final class AppModel {
     static let log = ProcessInfo.processInfo.environment["INTELLIBOT_LOG"].map(URL.init(fileURLWithPath:))
         ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Logs/IntelliBot-native.log")
 
-    /// The settings file: one kept for the app, or else the project's `.env`.
-    private static var environmentFile: String? {
-        if let path = ProcessInfo.processInfo.environment["INTELLIBOT_ENV_FILE"] { return path }
-        let own = URL.applicationSupportDirectory.appending(path: "IntelliBot/settings.env").path
-        if FileManager.default.fileExists(atPath: own) { return own }
-        return (Bundle.main.infoDictionary?["ProjectFolder"] as? String).map { $0 + "/.env" }
-    }
+    private static let settingsFile = ProcessInfo.processInfo.environment["INTELLIBOT_SETTINGS"]
+        ?? URL.applicationSupportDirectory.appending(path: "IntelliBot/settings.env").path
 
     private static let secondBackupKey = "secondBackupFolder"
 
@@ -85,7 +80,7 @@ final class AppModel {
         phase = .starting
         do {
             let values = Keys.all().merging(Self.backupFolders) { key, _ in key }
-            phase = .ready(try await Engine.open(environmentFile: Self.environmentFile, values: values))
+            phase = .ready(try await Engine.open(settingsFile: Self.settingsFile, values: values))
         } catch {
             phase = .failed(error.localizedDescription)
         }
