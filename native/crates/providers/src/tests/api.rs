@@ -78,6 +78,85 @@ fn discovery_shows_live_markets_with_their_research_signal() {
 }
 
 #[test]
+fn markets_worth_researching_are_open_questions_that_end_soon() {
+    let db = TestDb::new();
+    let s = &mut db.database.session().unwrap();
+    let saved = seed::market(s, "analyzed", None);
+    seed::forecast(s, Some(&saved), |_, _| {});
+    s.commit().unwrap();
+    let day = |days: i64| py::isoformat(py::now() + TimeDelta::days(days));
+    let row = |id: &str, event: &str, changes: Value| {
+        let mut row = market(json!({
+            "id": id, "events": [{"slug": event}], "endDate": day(9), "liquidityNum": 9000, "volume24hr": 10,
+        }));
+        row.as_object_mut().unwrap().extend(changes.as_object().unwrap().clone());
+        row
+    };
+    let economy = json!([
+        row("late", "a", json!({"endDate": day(20)})),
+        row("busy", "b", json!({"volume24hr": 50})),
+        row("quiet", "b", json!({})),
+        // The analyzed market itself is not in the list any more.
+        row("same event", "analyzed", json!({"volume24hr": 99})),
+        row("settled", "d", json!({"bestBid": 0.93, "bestAsk": 0.95})),
+        row("wide", "e", json!({"bestBid": 0.40, "bestAsk": 0.47})),
+        row("thin", "f", json!({"liquidityNum": 4000})),
+        row("too late", "g", json!({"endDate": day(31)})),
+        row("too soon", "h", json!({"endDate": day(2)})),
+        row("teams", "i", json!({"outcomes": ["Spain", "France"]})),
+        row("posts", "j", json!({"tags": [{"slug": "politics"}, {"slug": "tweets-markets"}]})),
+        row("no price", "k", json!({"bestBid": null})),
+    ]);
+    let world = json!([row("busy", "b", json!({})), row("abroad", "l", json!({"endDate": day(4)}))]);
+    let server = Server::new(move |asked| {
+        let rows = match asked.query["tag_id"].as_str() {
+            "100328" => &economy,
+            "100265" => &world,
+            _ => &Value::Null,
+        };
+        (
+            200,
+            json!({"markets": if rows.is_null() { json!([]) } else { rows.clone() }, "next_cursor": "more"}),
+        )
+    });
+    let live = api(&db, &server);
+    let ask_for =
+        |topics: &str| ask(&live, "markets.discover", json!({"view": "worth_researching", "topics": topics}));
+
+    let page = ask_for("world,economy");
+    let found: Vec<_> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| (&item["polymarket_id"], &item["category"]))
+        .collect();
+    let expected = [("abroad", "World"), ("busy", "Economy"), ("late", "Economy")]
+        .map(|(id, topic)| (json!(id), json!(topic)));
+    assert_eq!(found, expected.iter().map(|(id, topic)| (id, topic)).collect::<Vec<_>>());
+    assert_eq!((&page["has_more"], &page["next_cursor"]), (&json!(false), &Value::Null));
+    let asked = server.asked();
+    assert_eq!(asked.len(), 4);
+    assert_eq!(
+        (asked[0].query["liquidity_num_min"].as_str(), asked[0].query["order"].as_str()),
+        ("5000", "volume24hr")
+    );
+
+    assert_eq!(ask_for("")["total"], 0);
+    assert_eq!(server.asked().len(), 4);
+    for wrong in [json!({"topics": "weather"}), json!({})] {
+        let mut wrong = wrong;
+        wrong["view"] = json!("worth_researching");
+        assert_eq!(refused(&live, "markets.discover", wrong), 422);
+    }
+    // One topic that cannot be read must not look like a topic without markets.
+    let broken = Server::new(|asked| {
+        if asked.query["tag_id"] == "2" { (404, json!({})) } else { (200, json!({"markets": []})) }
+    });
+    let wrong = json!({"view": "worth_researching", "topics": "economy,politics"});
+    assert_eq!(refused(&api(&db, &broken), "markets.discover", wrong), 502);
+}
+
+#[test]
 fn a_saved_market_is_shown_while_the_feed_is_down() {
     let db = TestDb::new();
     let s = &mut db.database.session().unwrap();

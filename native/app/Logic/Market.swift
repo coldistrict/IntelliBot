@@ -60,6 +60,10 @@ struct Market: Decodable, Identifiable, Sendable, Hashable {
     var isAnalyzed: Bool { researchEdgeSignal.status != .needsAnalysis }
     /// Live prices, and still trading.
     var isOpen: Bool { cachedAt == nil && isActive && !isEnded }
+    /// `Ends in 9 days`.
+    func ending(from now: Date = .now) -> String? {
+        expiryAt.map { "Ends in \(Format.count(max(0, Int($0.timeIntervalSince(now) / 86_400)), "day"))" }
+    }
     var bookmark: Bookmark { Bookmark(polymarketId: polymarketId, title: title, image: image) }
 
     /// The rules, without repeating a text that Polymarket sends twice.

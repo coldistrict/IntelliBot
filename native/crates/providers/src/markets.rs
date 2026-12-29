@@ -1,5 +1,6 @@
 //! Answers to `markets.*`.
 
+use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
 
 use ib_core::params::Params;
@@ -10,7 +11,7 @@ use ib_core::{Database, Error, Result, Session, fields, matching, py};
 use regex::Regex;
 use serde_json::{Value, json};
 
-use crate::polymarket::{INTERVALS, Polymarket, VIEWS};
+use crate::polymarket::{INTERVALS, Page, Polymarket, TOPICS, VIEWS, WORTH_RESEARCHING};
 use crate::signals;
 
 /// A failed read of the live feed is not the same as an empty answer.
@@ -33,7 +34,14 @@ pub fn discover(database: &Arc<Database>, feed: &Polymarket, p: &Params) -> Resu
     if cursor.as_ref().is_some_and(|cursor| !CURSOR.is_match(cursor)) {
         return Err(p.invalid("cursor"));
     }
-    let page = feed.discover(query.as_deref(), &view, limit, cursor.as_deref()).map_err(feed_error)?;
+    let is_search = query.as_deref().is_some_and(|query| !query.trim().is_empty());
+    let page = if view == WORTH_RESEARCHING && !is_search {
+        let found = feed.worth_researching(&topics(p)?).map_err(feed_error)?;
+        let known = researched_events(&mut database.session()?)?;
+        Page { items: one_per_new_event(found, known, limit), next_cursor: None }
+    } else {
+        feed.discover(query.as_deref(), &view, limit, cursor.as_deref()).map_err(feed_error)?
+    };
     let signals = signals::for_records(&mut database.session()?, &page.items)?;
     let items: Vec<_> =
         page.items.iter().zip(signals).map(|(record, signal)| public(record, signal)).collect();
@@ -43,6 +51,41 @@ pub fn discover(database: &Arc<Database>, feed: &Polymarket, p: &Params) -> Resu
         "has_more": page.next_cursor.is_some(),
         "next_cursor": page.next_cursor,
     }))
+}
+
+/// The chosen topics, sent as `economy,tech`.
+fn topics(p: &Params) -> Result<Vec<&'static str>> {
+    let chosen = p.text("topics", 200)?.ok_or_else(|| p.invalid("topics"))?;
+    let known = |name: &str| TOPICS.iter().map(|(key, _, _)| *key).find(|key| *key == name);
+    let names = chosen.split(',').filter(|name| !name.is_empty());
+    names.map(|name| known(name).ok_or_else(|| p.invalid("topics"))).collect()
+}
+
+/// The event in `https://polymarket.com/event/<event>/<market>`.
+fn event(url: &str) -> Option<&str> {
+    url.split('/').nth(4)
+}
+
+/// The events with a market that was analyzed, or is being analyzed now.
+fn researched_events(s: &mut Session) -> Result<HashSet<String>> {
+    let rows = s.query(
+        "SELECT DISTINCT m.url FROM markets m JOIN analysis_requests q ON q.market_id = m.id
+         WHERE m.url IS NOT NULL AND q.status <> 'failed'",
+        &[],
+    )?;
+    Ok(rows.iter().filter_map(|row| event(row.get(0)).map(str::to_string)).collect())
+}
+
+/// The most traded market of each other event, the first to end on top. The markets of one
+/// event ask nearly the same question.
+fn one_per_new_event(found: Vec<MarketRecord>, mut seen: HashSet<String>, limit: usize) -> Vec<MarketRecord> {
+    let is_new = |record: &MarketRecord| {
+        record.url.as_deref().and_then(event).is_some_and(|event| seen.insert(event.to_string()))
+    };
+    let mut items: Vec<_> = found.into_iter().filter(is_new).collect();
+    items.sort_by_key(|record| record.expiry_at);
+    items.truncate(limit);
+    items
 }
 
 pub fn remote(database: &Arc<Database>, feed: &dyn MarketSource, p: &Params) -> Result<Value> {

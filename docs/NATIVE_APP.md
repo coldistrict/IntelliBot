@@ -16,11 +16,32 @@ This builds `native/build/IntelliBot.app`. `./native/build.sh --debug` builds fa
 
 1. Quit the Python app. Only one of the two should use the database at a time.
 2. Put `DATABASE_URL` in `~/Library/Application Support/IntelliBot/settings.env`. Keep API keys out of this file.
-3. Copy the app to `~/Applications` and open it. In its Settings, enter the API keys or choose **Copy Keys From the Old App**.
+3. Run `make native-install`, which builds the app and puts it in `~/Applications`. Open it. In its Settings, enter the API keys or choose **Copy Keys From the Old App**.
    `~/Applications/IntelliBot.app/Contents/MacOS/IntelliBot --copy-keys` does the same. It never shows a key or replaces a saved one.
 
-To restore a backup made with `pg_dump -Fc`, keep the table owners (no `--no-owner`). Otherwise the app cannot
-read the tables and reports an unknown database version.
+### Updates
+
+Quit the app, run `make native-install` and open it again. macOS then asks for the Mac password once per saved
+key: choose **Always Allow**. The build is signed on this Mac without a developer certificate, so macOS treats each
+one as a new program.
+
+### Backups
+
+While the app is open it copies the database once a day to
+`~/Library/Application Support/IntelliBot/backups/daily` and keeps the last 14 copies. **Settings > Backup** shows
+the last one and can add a second place, such as iCloud Drive or another disk. A copy holds no API keys and no
+saved markets, which are bookmarks in the app's preferences.
+
+To restore a copy, quit the app and put it in a new database, so that nothing is overwritten:
+
+```sh
+PG=/opt/homebrew/opt/postgresql@16/bin
+$PG/createdb -p 5433 polymarket_restored
+$PG/pg_restore -p 5433 --exit-on-error -d polymarket_restored "path/to/the copy.dump"
+```
+
+Then change the database name at the end of `DATABASE_URL` in `settings.env`. Keep the table owners (no
+`--no-owner`). Otherwise the app cannot read the tables and reports an unknown database version.
 
 ## How it fits together
 
@@ -55,6 +76,9 @@ Swift screens  ──  two C functions, JSON  ──  Rust core  ──  Postgre
 | Bookmarks in the app's own preferences | They were private to each browser before, so there is nothing to share. |
 | The journal is a plain column, not a system inspector | Next to the sidebar in a narrow window, the system inspector made the app crash. |
 | After a database outage the app takes its lock back and continues stopped analyses | Otherwise a second copy could open and pay for the same analyses again. |
+| The name of a backup says its database, time and number of analyses | There is no second record that could disagree with the files. A copy with more analyses than the newest is never removed. |
+| The scoreboard counts each market once and gives no verdict below 30 markets | Repeated runs on one market are not new evidence, and a few results are mostly luck. |
+| "Worth researching" shows its rule and gives no score | A score would look like a forecast. The rule is a fixed filter that anyone can check. |
 | Without `DATABASE_URL` the app stops with a message | The Python app's default is port 5432, which can be the wrong database. |
 | Its own app identity and log file | The old and new app can be installed side by side. |
 
@@ -66,7 +90,7 @@ Swift screens  ──  two C functions, JSON  ──  Rust core  ──  Postgre
 | Swift logic tests | `native/test-app.sh` |
 | Both, with formatting and lint | `make native-test` |
 | Every read answer, against the saved Python answers | `cargo test -p ib-engine saved_answers` |
-| Every read answer, on one database | `native/tools/compare_reads.py` with `DATABASE_URL` set to a copy |
+| Every read answer except the scoreboard, on one database | `native/tools/compare_reads.py` with `DATABASE_URL` set to a copy |
 | Whole analyses on the same canned replies, including every request sent | `native/tools/compare_runs.py`, see below |
 
 The comparison tools run with the backend's Python (`uv run --project backend python …`). They need no keys and cost nothing.
@@ -112,6 +136,8 @@ Tick a line only after it worked in the native window.
 - [x] High-chance return card and research edge signal
 - [x] Market detail: prices, chart, rules, past analyses, Analyze
 
+- [x] Worth researching: open questions that end in 3 to 30 days, one per event, by topic
+
 **New analysis**
 - [x] Claim, address or market, template, options, match preview and explicit choice
 
@@ -123,6 +149,7 @@ Tick a line only after it worked in the native window.
 **History and scoreboard**
 - [x] Search, status and template filters, pages
 - [x] Scoreboard with every section, and Check for resolutions
+- [x] Each market counts once, and "Too early to tell" below 30 markets
 
 **App**
 - [x] Settings: provider status, Check keys, billing
@@ -133,10 +160,11 @@ Tick a line only after it worked in the native window.
 - [x] Clear message and retry when the database is not running
 - [ ] Outside links, Open on Polymarket included, open in the default browser. Written, not clicked yet
 - [x] Log file and Show Log
+- [x] Daily backup, its status in Settings, a second folder, and a warning on the Overview
 - [x] Interrupted analyses continue, scheduled outcome checks run
 - [x] Limits on calls, tokens, cost and time. The call limit was seen in the window, the others only in the comparison runs
 
-Everything ticked was used in the app's own window. Apart from the keys and the one real analysis, that was with canned providers and a disposable database.
+Everything ticked was used in the app's own window. Apart from the keys and the one real analysis, that was with a disposable database and with canned providers or Polymarket's public feed. A backup of the real database, restored into a separate one, had the same 8,213 rows in 19 tables.
 
 ### Not checked in the window
 

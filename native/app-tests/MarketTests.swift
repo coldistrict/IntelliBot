@@ -6,6 +6,13 @@ import Testing
         HighChanceReturn(try Sample.market(changes), ReturnSettings())
     }
 
+    @Test func saysInHowManyDaysItEnds() throws {
+        let now = Date(timeIntervalSince1970: 0)
+        #expect(try Sample.market(["expiry_at": "1970-01-10T12:00:00Z"]).ending(from: now) == "Ends in 9 days")
+        #expect(try Sample.market(["expiry_at": "1970-01-02T00:00:00Z"]).ending(from: now) == "Ends in 1 day")
+        #expect(try Sample.market().ending(from: now) == nil)
+    }
+
     @Test func findsTheLikelierSide() throws {
         let result = try check()
         #expect(result.qualifies && result.side == .no && result.price == 0.86 && result.maximumLoss == 100)

@@ -47,7 +47,7 @@ final class AppModel {
     }
     var path: [Route] = []
     var draft = AnalysisDraft()
-    let markets = MarketBrowser()
+    let markets = MarketBrowser(storage: .standard)
     let bookmarks = Bookmarks()
 
     /// Open the app again after this quit, so that it uses new keys.

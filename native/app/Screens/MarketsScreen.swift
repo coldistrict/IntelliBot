@@ -26,7 +26,7 @@ struct MarketsScreen: View {
         .searching($markets.typed, prompt: "Search markets")
         .onSubmit(of: .search) { markets.show(markets.view, searching: markets.typed) }
         .onChange(of: markets.typed) { if markets.typed.isEmpty, !markets.query.isEmpty { markets.show(markets.view) } }
-        .task(id: [markets.view.rawValue, markets.query]) { await markets.load(fetch) }
+        .task(id: markets.question) { await markets.load(fetch) }
         .task(id: app.reloads) { if app.reloads > 0 { await reload() } }
     }
 
@@ -43,7 +43,13 @@ struct MarketsScreen: View {
                 ForEach(MarketBrowser.View.allCases) { Text($0.title).tag(MarketBrowser.View?.some($0)) }
             }
             .fixedSize()
-            if !markets.showsSaved {
+            if markets.showsWorthResearching {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) { topics }.toggleStyle(.button)
+                    Menu("Topics") { topics }.fixedSize()
+                }
+                Spacer()
+            } else if !markets.showsSaved {
                 Picker("Show", selection: $markets.filter) {
                     ForEach(MarketBrowser.Filter.allCases) { Text(markets.items.isEmpty ? $0.title : "\($0.title)  \(markets.rows($0).count)").tag($0) }
                 }
@@ -66,6 +72,14 @@ struct MarketsScreen: View {
         .padding(12)
     }
 
+    private var topics: some View {
+        ForEach(MarketBrowser.Topic.allCases) { topic in
+            Toggle(topic.title, isOn: Binding { markets.topics.contains(topic) } set: { isOn in
+                if isOn { markets.topics.insert(topic) } else { markets.topics.remove(topic) }
+            })
+        }
+    }
+
     @ViewBuilder private var live: some View {
         let rows = markets.rows(markets.filter)
         if let problem = markets.problem, !markets.items.isEmpty {
@@ -78,7 +92,8 @@ struct MarketsScreen: View {
                 Label("No Markets", systemImage: "tray")
             } description: {
                 Text(!markets.items.isEmpty ? "No loaded market matches this filter."
-                    : markets.next != nil ? "No Yes/No markets found yet. Load more to keep looking." : "No markets matched this view.")
+                    : markets.next != nil ? "No Yes/No markets found yet. Load more to keep looking."
+                    : markets.showsWorthResearching && markets.topics.isEmpty ? "Choose at least one topic." : "No markets matched this view.")
             } actions: {
                 if !markets.items.isEmpty { Button("Clear Filter") { markets.filter = .all } }
                 if markets.next != nil { more }
@@ -88,14 +103,20 @@ struct MarketsScreen: View {
             table(rows)
             Divider()
             HStack {
-                Text(markets.view == .closingSoon && markets.query.isEmpty ? "Starts with markets closing at least two days from now."
-                    : "Double-click a market for prices and rules.")
-                    .foregroundStyle(.secondary).lineLimit(1)
+                Text(footer).foregroundStyle(.secondary).lineLimit(2)
                 Spacer()
                 if markets.next != nil { more }
             }
             .padding(10)
         }
+    }
+
+    private var footer: String {
+        if markets.showsWorthResearching {
+            return "Ends in 3 to 30 days, Yes between 10% and 90%, spread up to 5 points, at least $5,000 in liquidity, not analyzed yet. One market per event."
+        }
+        return markets.view == .closingSoon && markets.query.isEmpty ? "Starts with markets closing at least two days from now."
+            : "Double-click a market for prices and rules."
     }
 
     private var more: some View {
@@ -154,7 +175,8 @@ struct MarketsScreen: View {
     private func note(_ row: MarketBrowser.Row) -> some View {
         HStack(spacing: 8) {
             if let category = row.market.category { Text(category).foregroundStyle(.secondary) }
-            if row.result.qualifies, let side = row.result.side {
+            if markets.showsWorthResearching, let ending = row.market.ending() { Text(ending).foregroundStyle(.secondary) }
+            if !markets.showsWorthResearching, row.result.qualifies, let side = row.result.side {
                 Text(markets.filter == .higherChance ? "\(side.title) pays \(Format.money(row.result.profit)) on \(Format.shortMoney(row.result.maximumLoss))"
                     : "Higher chance: \(side.title)")
                     .foregroundStyle(Tone.caution.textColor)
