@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
@@ -43,6 +44,7 @@ TABLES = [
     "factors", "social_intel_summaries", "recommendations", "snapshots", "published_forecasts", "market_price_points",
     "execution_events", "model_response_caches",
 ]
+UNORDERED = {"execution_events", "model_response_caches"}  # Parallel calls finish in any order.
 CLOCK = {"latency_ms"}  # Never equal, even between two runs of one program.
 START = datetime.now(UTC)
 
@@ -58,7 +60,8 @@ def environment(server: Server, database: str, limits: dict[str, str]) -> dict[s
         "OPENAI_BASE_URL": f"{base}/openai", "XAI_BASE_URL": f"{base}/xai", "TAVILY_BASE_URL": f"{base}/tavily",
         "FRED_BASE_URL": f"{base}/fred", "POLYMARKET_GAMMA_BASE_URL": f"{base}/gamma",
         "POLYMARKET_DATA_BASE_URL": f"{base}/data", "OUTCOME_REFRESH_ENABLED": "false",
-        "HTTP_PROXY": base, "http_proxy": base, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1", **limits,
+        # The canned server refuses https pages, so nothing reaches the internet.
+        "HTTP_PROXY": base, "http_proxy": base, "HTTPS_PROXY": base, "https_proxy": base, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1", **limits,
     }
 
 
@@ -120,17 +123,28 @@ def analyze(program: Program, method: str, params: dict) -> int:
     raise SystemExit(f"{program.name} did not finish analysis {number}.")
 
 
-def scrub(value: object, key: str = "") -> object:
+def scrub(value: object, key: str = "", documents: dict[int, int] | None = None) -> object:
+    """Hide what may differ: the clock, how a time writes its zone, and skipped document numbers.
+
+    Python saves a document and deletes it again if it is irrelevant, which uses up a number.
+    Rust decides first. So documents are numbered here in the order they appear.
+    """
+    documents = {} if documents is None else documents
     if isinstance(value, dict):
-        return {name: scrub(item, name) for name, item in value.items() if name not in CLOCK}
+        found = {name: scrub(item, name, documents) for name, item in value.items() if name not in CLOCK}
+        for name in ("document_id", "id" if "extractor" in value else ""):
+            if isinstance(value.get(name), int):
+                found[name] = documents.setdefault(value[name], len(documents))
+        return found
     if isinstance(value, list):
-        return [scrub(item, key) for item in value]
-    if isinstance(value, str) and value[:3] == "202":
+        return [scrub(item, key, documents) for item in value]
+    if isinstance(value, str) and value[:3] == "202" and "T" in value:
         try:
             made = datetime.fromisoformat(value)
-            return "now" if made.replace(tzinfo=made.tzinfo or UTC) >= START else value
         except ValueError:
             return value
+        made = made.replace(tzinfo=made.tzinfo or UTC)
+        return "now" if made >= START else made.astimezone(UTC).isoformat()
     if isinstance(value, float) and key == "days_remaining":
         return round(value, 1)
     return value
@@ -142,8 +156,7 @@ def rows(database: str, table: str) -> list:
         capture_output=True, text=True, check=True,
     ).stdout
     found = scrub(json.loads(text))
-    # Parallel calls finish in any order.
-    if table in ("execution_events", "model_response_caches"):
+    if table in UNORDERED:
         found = sorted(({**row, "id": 0} for row in found), key=lambda row: json.dumps(row, sort_keys=True))
     return found
 
@@ -151,6 +164,25 @@ def rows(database: str, table: str) -> list:
 def ledger_in_order(answer: dict) -> dict:
     calls = [{**call, "id": 0} for call in answer.get("calls", [])]
     return {**answer, "calls": sorted(calls, key=lambda call: json.dumps(call, sort_keys=True))}
+
+
+def only_in(items: list, others: list) -> list:
+    """What is left of `items` after taking away `others`, in the order it happened."""
+    left = Counter(json.dumps(item, sort_keys=True) for item in others)
+    found = []
+    for item in items:
+        text = json.dumps(item, sort_keys=True)
+        left[text] -= 1
+        if left[text] < 0:
+            found.append(item)
+    return found
+
+
+def first_difference(python: list, rust: list) -> tuple[str, str]:
+    """The first request on each side, from just before the place where they part."""
+    one, other = (json.dumps(items[0]) if items else "nothing" for items in (python, rust))
+    start = max(len(os.path.commonprefix([one, other])) - 150, 0)
+    return f"Python …{one[start:start + 500]}", f"Rust   …{other[start:start + 500]}"
 
 
 def main() -> int:
@@ -216,21 +248,19 @@ def main() -> int:
         for table in TABLES:
             left, right = rows(databases["Python"], table), rows(databases["Rust"], table)
             total += len(left)
+            if table in UNORDERED:
+                left, right = only_in(left, right), only_in(right, left)
             if len(left) != len(right):
                 problems += 1
                 print(f"DIFFERENT number of rows in {table}: Python {len(left)}, Rust {len(right)}")
             for one, other in zip(left, right):
                 compare(f"row in {table}", one, other)
-        logs = {name: sorted(json.dumps(line, sort_keys=True) for line in server.log) for name, server in servers.items()}
-        for name, other in (("Python", "Rust"), ("Rust", "Python")):
-            only = list(logs[name])
-            for line in logs[other]:
-                if line in only:
-                    only.remove(line)
-            problems += len(only)
-            for line in only[:3]:
-                print(f"REQUEST only from {name}: {line[:1500]}")
-        print(f"Seed {chosen.seed}: {len(CASES) + 2} analyses, {total} rows and {len(logs['Python'])} requests compared.")
+        python_log, rust_log = (server.log for server in servers.values())
+        missing, extra = only_in(python_log, rust_log), only_in(rust_log, python_log)
+        problems += len(missing) + len(extra)
+        for number in range(min(3, max(len(missing), len(extra)))):
+            print("REQUEST", *(first_difference(missing[number:], extra[number:])), sep="\n    ")
+        print(f"Seed {chosen.seed}: {len(CASES) + 2} analyses, {total} rows and {len(python_log)} requests compared.")
         print(f"DIFFERENT: {problems}" if problems else "IDENTICAL")
         return bool(problems)
     finally:
