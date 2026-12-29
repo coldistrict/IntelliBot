@@ -1,0 +1,85 @@
+{
+ "$defs": {
+  "EvidenceRoleEnum": {
+   "enum": [
+    "outcome",
+    "direct_support",
+    "direct_contradiction",
+    "procedural",
+    "background",
+    "commentary",
+    "timing",
+    "sentiment"
+   ],
+   "title": "EvidenceRoleEnum",
+   "type": "string"
+  },
+  "StanceEnum": {
+   "enum": [
+    "yes",
+    "no",
+    "neutral"
+   ],
+   "title": "StanceEnum",
+   "type": "string"
+  },
+  "StrengthEnum": {
+   "enum": [
+    "strong",
+    "medium",
+    "weak"
+   ],
+   "title": "StrengthEnum",
+   "type": "string"
+  }
+ },
+ "properties": {
+  "stance": {
+   "$ref": "#/$defs/StanceEnum"
+  },
+  "strength": {
+   "$ref": "#/$defs/StrengthEnum"
+  },
+  "evidence_role": {
+   "$ref": "#/$defs/EvidenceRoleEnum"
+  },
+  "used_in_scoring": {
+   "title": "Used In Scoring",
+   "type": "boolean"
+  },
+  "relevance_score": {
+   "maximum": 1.0,
+   "minimum": 0.0,
+   "title": "Relevance Score",
+   "type": "number"
+  },
+  "reliability_score": {
+   "maximum": 1.0,
+   "minimum": 0.0,
+   "title": "Reliability Score",
+   "type": "number"
+  },
+  "directional_score": {
+   "maximum": 1.0,
+   "minimum": -1.0,
+   "title": "Directional Score",
+   "type": "number"
+  },
+  "rationale": {
+   "title": "Rationale",
+   "type": "string"
+  }
+ },
+ "required": [
+  "stance",
+  "strength",
+  "evidence_role",
+  "used_in_scoring",
+  "relevance_score",
+  "reliability_score",
+  "directional_score",
+  "rationale"
+ ],
+ "title": "EvidenceAdjudicationDraft",
+ "type": "object"
+}

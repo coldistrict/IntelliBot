@@ -26,3 +26,5 @@ mac/build
 frontend/node_modules
 docker-data
 /codex-scripts/
+native/target
+native/build

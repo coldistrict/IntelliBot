@@ -1,0 +1,74 @@
+{
+ "$defs": {
+  "ClaimTypeEnum": {
+   "enum": [
+    "fact",
+    "forecast",
+    "opinion",
+    "rule_note",
+    "social_signal"
+   ],
+   "title": "ClaimTypeEnum",
+   "type": "string"
+  },
+  "DirectnessEnum": {
+   "enum": [
+    "direct",
+    "indirect",
+    "background"
+   ],
+   "title": "DirectnessEnum",
+   "type": "string"
+  },
+  "ExtractedFactDraft": {
+   "properties": {
+    "normalized_fact": {
+     "title": "Normalized Fact",
+     "type": "string"
+    },
+    "exact_quote": {
+     "title": "Exact Quote",
+     "type": "string"
+    },
+    "claim_type": {
+     "$ref": "#/$defs/ClaimTypeEnum"
+    },
+    "directness": {
+     "$ref": "#/$defs/DirectnessEnum"
+    },
+    "extracted_timestamp": {
+     "anyOf": [
+      {
+       "format": "date-time",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Extracted Timestamp"
+    }
+   },
+   "required": [
+    "normalized_fact",
+    "exact_quote",
+    "claim_type",
+    "directness"
+   ],
+   "title": "ExtractedFactDraft",
+   "type": "object"
+  }
+ },
+ "properties": {
+  "facts": {
+   "items": {
+    "$ref": "#/$defs/ExtractedFactDraft"
+   },
+   "title": "Facts",
+   "type": "array"
+  }
+ },
+ "title": "FactExtractionResult",
+ "type": "object"
+}

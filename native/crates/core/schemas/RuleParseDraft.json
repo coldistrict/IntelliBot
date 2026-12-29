@@ -1,0 +1,219 @@
+{
+ "$defs": {
+  "ClaimFamilyEnum": {
+   "enum": [
+    "official_event",
+    "macro_policy",
+    "legal_case",
+    "narrative_manual",
+    "generic_manual"
+   ],
+   "title": "ClaimFamilyEnum",
+   "type": "string"
+  },
+  "DirectionalScoringPolicyDraft": {
+   "properties": {
+    "allowed_roles": {
+     "items": {
+      "$ref": "#/$defs/EvidenceRoleEnum"
+     },
+     "title": "Allowed Roles",
+     "type": "array"
+    },
+    "commentary_mode": {
+     "enum": [
+      "none",
+      "expert_only",
+      "bounded"
+     ],
+     "title": "Commentary Mode",
+     "type": "string"
+    },
+    "procedural_mode": {
+     "const": "uncertainty_only",
+     "title": "Procedural Mode",
+     "type": "string"
+    }
+   },
+   "required": [
+    "allowed_roles",
+    "commentary_mode",
+    "procedural_mode"
+   ],
+   "title": "DirectionalScoringPolicyDraft",
+   "type": "object"
+  },
+  "EvidenceRoleEnum": {
+   "enum": [
+    "outcome",
+    "direct_support",
+    "direct_contradiction",
+    "procedural",
+    "background",
+    "commentary",
+    "timing",
+    "sentiment"
+   ],
+   "title": "EvidenceRoleEnum",
+   "type": "string"
+  },
+  "TemplateKey": {
+   "enum": [
+    "official_event",
+    "macro_policy",
+    "legal_case",
+    "narrative_manual",
+    "generic_manual"
+   ],
+   "title": "TemplateKey",
+   "type": "string"
+  }
+ },
+ "properties": {
+  "question_text": {
+   "title": "Question Text",
+   "type": "string"
+  },
+  "event": {
+   "title": "Event",
+   "type": "string"
+  },
+  "entity_names": {
+   "items": {
+    "type": "string"
+   },
+   "title": "Entity Names",
+   "type": "array"
+  },
+  "action": {
+   "title": "Action",
+   "type": "string"
+  },
+  "claim_family": {
+   "$ref": "#/$defs/ClaimFamilyEnum"
+  },
+  "yes_condition": {
+   "title": "Yes Condition",
+   "type": "string"
+  },
+  "no_condition": {
+   "title": "No Condition",
+   "type": "string"
+  },
+  "deadline_text": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Deadline Text"
+  },
+  "deadline_utc": {
+   "anyOf": [
+    {
+     "format": "date-time",
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Deadline Utc"
+  },
+  "timezone_text": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Timezone Text"
+  },
+  "resolution_definition": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Resolution Definition"
+  },
+  "directional_scoring_policy": {
+   "$ref": "#/$defs/DirectionalScoringPolicyDraft"
+  },
+  "official_resolution_source": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Official Resolution Source"
+  },
+  "fallback_sources": {
+   "items": {
+    "type": "string"
+   },
+   "title": "Fallback Sources",
+   "type": "array"
+  },
+  "official_domains": {
+   "items": {
+    "type": "string"
+   },
+   "title": "Official Domains",
+   "type": "array"
+  },
+  "ambiguity_flags": {
+   "items": {
+    "type": "string"
+   },
+   "title": "Ambiguity Flags",
+   "type": "array"
+  },
+  "clarity_score": {
+   "title": "Clarity Score",
+   "type": "number"
+  },
+  "resolution_risk": {
+   "title": "Resolution Risk",
+   "type": "number"
+  },
+  "suitable_for_auto": {
+   "title": "Suitable For Auto",
+   "type": "boolean"
+  },
+  "template_detected": {
+   "$ref": "#/$defs/TemplateKey"
+  }
+ },
+ "required": [
+  "question_text",
+  "event",
+  "action",
+  "claim_family",
+  "yes_condition",
+  "no_condition",
+  "directional_scoring_policy",
+  "clarity_score",
+  "resolution_risk",
+  "suitable_for_auto",
+  "template_detected"
+ ],
+ "title": "RuleParseDraft",
+ "type": "object"
+}
