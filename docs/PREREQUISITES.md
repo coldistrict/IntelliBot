@@ -18,6 +18,15 @@ Stop the app with Ctrl+C. Stop PostgreSQL with `docker compose stop postgres`. T
 
 To change the code, run `pnpm dev` instead. It reloads the pages on port 3000 and the API on port 8000. Stop `make start` first, because each one runs its own analysis worker.
 
+## Mac app
+
+`make mac-app` builds `mac/build/IntelliBot.app` with Apple's command line tools (`xcode-select --install`). Drag it to Applications if you like. It runs the code and pages in this folder, so keep the folder and build again after pulling updates or moving it. PostgreSQL must be running. If it is not, the app says so and offers to try again.
+
+- Opening the app starts the Python process on port 3000. Quitting stops it, and warns first if an analysis is running. If `make start` is already running, the window uses that and leaves it running.
+- **IntelliBot > API Keys** saves provider keys in the macOS Keychain. A saved key is used instead of the one in `.env`. After a new build, macOS asks once per key whether the app may read it.
+- Bookmarks saved in a browser do not appear in the app, because each keeps its own local storage.
+- The log of the latest run is `~/Library/Logs/IntelliBot.log`.
+
 ## Configuration and data
 
 - Copy [`.env.example`](../.env.example) only if the root `.env` is absent. Check for conflicting exported environment variables. Restart the backend after provider changes. `FRONTEND_URL` and `NEXT_PUBLIC_API_BASE_URL` only matter for `pnpm dev`, where the pages and the API use different ports. Match `FRONTEND_URL` to the browser origin, including the hostname. Only put public values in `NEXT_PUBLIC_*`.

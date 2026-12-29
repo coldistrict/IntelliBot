@@ -45,6 +45,8 @@ make start
 
 `make start` builds the pages when they have changed, then runs the whole app from one Python process. Open `http://localhost:3000`. **No keys are needed** to browse public markets, inspect price history or save bookmarks. Try **New analysis** with a custom claim. Reports without usable external sources are marked invalid and excluded from scoring.
 
+On a Mac, `make mac-app` builds [`mac/build/IntelliBot.app`](docs/PREREQUISITES.md#mac-app), a window that starts and stops the app by itself.
+
 For web research and model analysis, configure Tavily and OpenAI in the root `.env`. xAI and FRED are optional. Market search, research and resolution checks use the network. Questions and evidence can reach external providers. Analysis and reruns can incur charges.
 
 Keep the unauthenticated app on loopback. PostgreSQL stores research locally. Press Ctrl+C and run `docker compose stop postgres` to stop without deleting it.

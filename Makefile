@@ -1,6 +1,6 @@
 PORT ?= 3000
 
-.PHONY: install backend-sync pages start dev build typecheck db-up db-down
+.PHONY: install backend-sync pages start mac-app dev build typecheck db-up db-down
 
 install:
 	pnpm install
@@ -16,6 +16,10 @@ pages:
 # Run the whole app from one Python process.
 start: pages
 	cd backend && exec uv run --project . uvicorn app.main:app --host 127.0.0.1 --port $(PORT)
+
+# Build IntelliBot.app, a Mac window that starts and stops the app by itself.
+mac-app: pages
+	./mac/build.sh
 
 # Two reloading servers for changing the code: pages on 3000, API on 8000.
 dev:
