@@ -126,7 +126,7 @@ impl MarketSource for FakeMarkets {
 struct NoPages;
 
 impl PageReader for NoPages {
-    fn read(&self, _: &str) -> Option<String> {
+    fn read(&self, _: &str) -> Option<WebPage> {
         None
     }
 }

@@ -119,6 +119,17 @@ pub mod optional_time {
     }
 }
 
+/// A time that a reply can do without. One that cannot be read counts as missing.
+mod spare_time {
+    use super::*;
+
+    pub use super::optional_time::serialize;
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<DateTime<Utc>>, D::Error> {
+        Ok(optional_time::deserialize(Value::deserialize(d)?).unwrap_or_default())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ScoringPolicy {
     pub allowed_roles: Vec<EvidenceRole>,
@@ -140,6 +151,9 @@ pub struct RuleParseDraft {
     pub deadline_text: Option<String>,
     #[serde(default, with = "optional_time")]
     pub deadline_utc: Option<DateTime<Utc>>,
+    /// From when on an event counts. Empty when earlier ones count as well.
+    #[serde(default, with = "spare_time")]
+    pub starts_utc: Option<DateTime<Utc>>,
     #[serde(default)]
     pub timezone_text: Option<String>,
     #[serde(default)]
@@ -183,6 +197,9 @@ pub struct ExtractedFactDraft {
     pub directness: Directness,
     #[serde(default, with = "optional_time")]
     pub extracted_timestamp: Option<DateTime<Utc>>,
+    /// The day on which it happened or was measured.
+    #[serde(default, with = "spare_time")]
+    pub event_date: Option<DateTime<Utc>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -250,7 +267,7 @@ draft!(BriefDraft);
 
 /// Change this when the model, prompt, reasoning or averaging changes. The scoreboard keeps
 /// estimates from earlier versions in their own row.
-pub const BLIND_PROMPT_VERSION: &str = "blind_probability_v2";
+pub const BLIND_PROMPT_VERSION: &str = "blind_probability_v3";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BlindProbabilityDraft {
@@ -324,6 +341,20 @@ pub struct RecommendationDraft {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_day_that_cannot_be_read_does_not_cost_the_whole_reply() {
+        let day = |day: Value| {
+            let fact = json!({
+                "normalized_fact": "f", "exact_quote": "q", "claim_type": "fact", "directness": "direct",
+                "event_date": day,
+            });
+            FactExtractionResult::read(json!({"facts": [fact]})).unwrap().facts[0].event_date
+        };
+        assert_eq!(day(json!("2026-12-05")), py::parse_time("2026-12-05"));
+        assert_eq!(day(json!("early December")), None);
+        assert_eq!(day(json!(null)), None);
+    }
 
     #[test]
     fn a_reply_is_checked_and_stored_like_pydantic() {

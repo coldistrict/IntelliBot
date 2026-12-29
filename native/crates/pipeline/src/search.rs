@@ -7,8 +7,8 @@ use chrono::{DateTime, Utc};
 use ib_core::drafts::SearchSource;
 use ib_core::enums::{ExecutionResultMode, SourceTier, TemplateKey};
 use ib_core::ledger::{self, Event};
-use ib_core::ports::SearchClient;
-use ib_core::{Result, log, py};
+use ib_core::ports::{PageReader, SearchClient, WebPage};
+use ib_core::{Result, log, parallel, py};
 use serde_json::json;
 
 use crate::factors::hours_since;
@@ -26,6 +26,11 @@ const SITE_PLACES: usize = 2;
 const MAX_RESULTS: usize = 20;
 /// How far down the other searches count.
 const OTHER_RESULTS: usize = 6;
+/// So many pages are read for each place, because only a page itself knows its date.
+const READ_PER_PLACE: usize = 2;
+const HOURS_PER_WEEK: f64 = 24.0 * 7.0;
+/// The news search asks for the last month.
+const NEWS_WEEKS: f64 = 5.0;
 
 #[derive(Debug, PartialEq)]
 pub struct SearchRequest {
@@ -79,9 +84,59 @@ impl Searched {
     }
 }
 
+/// A page that a search found.
+struct Candidate {
+    source: SearchSource,
+    /// What the page itself says, once it is read.
+    page: Option<WebPage>,
+    /// Which search found it.
+    index: usize,
+    /// How well it fits as news. `None` for the other searches.
+    news_fit: Option<f64>,
+}
+
+impl Candidate {
+    fn weeks(&self, now: DateTime<Utc>) -> Option<f64> {
+        self.source.published_at.map(|time| hours_since(time, now) / HOURS_PER_WEEK)
+    }
+
+    /// A story that turns out to be old competes with the pages of any age.
+    fn is_news(&self, now: DateTime<Utc>) -> bool {
+        self.news_fit.is_some() && self.weeks(now).is_none_or(|weeks| weeks <= NEWS_WEEKS)
+    }
+
+    fn score(&self, topic: &Topic, now: DateTime<Utc>) -> f64 {
+        let weeks = self.weeks(now);
+        match self.news_fit.filter(|_| self.is_news(now)) {
+            // A story of today counts as much as one with every word. After a week it is half of that.
+            Some(fit) => fit + weeks.map_or(0.0, |weeks| 1.0 / (1.0 + weeks)),
+            // Within a year a page loses as much as three words of the question are worth.
+            None => {
+                search_relevance(topic, &self.source) - weeks.map_or(0.0, |weeks| (weeks / 52.0).min(1.0))
+            }
+        }
+    }
+
+    /// The page's own date is worth more than the one from the search service.
+    fn read(&mut self, page: WebPage) {
+        let found = self.source.published_at;
+        let is_dated = page.published_at.is_some();
+        if let Some(details) = self.source.metadata_json.as_object_mut() {
+            details.insert("date_from".into(), if is_dated { "page" } else { "search" }.into());
+            details.insert("search_date".into(), found.map(py::isoformat).into());
+        }
+        self.source.published_at = page.published_at.or(found);
+        self.page = Some(page);
+    }
+}
+
+/// A page with a place, and what it says if it was read.
+pub type Kept = (SearchSource, Option<WebPage>);
+
 impl Run<'_> {
-    pub fn search_web(&self, topic: &Topic, asked: &str, with_premium: bool) -> Result<Vec<SearchSource>> {
-        let (kept, searches) = search(&*self.processor.search, topic, asked, with_premium);
+    pub fn search_web(&self, topic: &Topic, asked: &str, with_premium: bool) -> Result<Vec<Kept>> {
+        let pages = self.processor.enable_remote_calls.then_some(&*self.processor.pages);
+        let (kept, searches) = search(&*self.processor.search, pages, topic, asked, with_premium)?;
         self.db.with(|s| searches.iter().try_for_each(|one| ledger::record(s, &self.ctx, one.event())))?;
         Ok(kept)
     }
@@ -91,14 +146,14 @@ impl Run<'_> {
 /// the question in the words of its market, which copies of the market repeat.
 pub fn search(
     client: &dyn SearchClient,
+    pages: Option<&dyn PageReader>,
     topic: &Topic,
     asked: &str,
     with_premium: bool,
-) -> (Vec<SearchSource>, Vec<Searched>) {
-    let (now, wanted, names) = (py::now(), terms(&expand(&topic.query)), names(topic));
+) -> Result<(Vec<Kept>, Vec<Searched>)> {
+    let (wanted, names) = (terms(&expand(&topic.query)), names(topic));
     let mut searches: Vec<Searched> = Vec::new();
-    // Each page with its score and the search that found it.
-    let (mut news, mut others) = (Vec::new(), Vec::new());
+    let mut candidates: Vec<Candidate> = Vec::new();
     let requests = search_requests(topic);
     // Official sites, courts and election forecasters, which some questions also search, need room.
     let news_places = if requests.len() > 2 { WEB_PLACES / 2 } else { NEWS_PLACES };
@@ -115,10 +170,12 @@ pub fn search(
             results.into_iter().partition(|result| repeats_market(asked, result));
         let results =
             results.into_iter().filter(|r| with_premium || r.source_tier != SourceTier::PremiumNews);
+        let candidate = |source, news_fit| Candidate { source, page: None, index, news_fit };
         if is_news {
-            news.extend(results.filter_map(|r| Some((news_relevance(&wanted, &names, &r, now)?, index, r))));
+            let fitting = results.filter_map(|r| Some((news_relevance(&wanted, &names, &r)?, r)));
+            candidates.extend(fitting.map(|(fit, r)| candidate(r, Some(fit))));
         } else {
-            others.extend(results.take(OTHER_RESULTS).map(|r| (search_relevance(topic, &r), index, r)));
+            candidates.extend(results.take(OTHER_RESULTS).map(|r| candidate(r, None)));
         }
         searches.push(Searched {
             request,
@@ -129,46 +186,64 @@ pub fn search(
             latency_ms: start.elapsed().as_millis() as i32,
         });
     }
-    let is_other = |result: &SearchSource| {
-        !matches!(result.source_tier, SourceTier::OfficialPrimary | SourceTier::OfficialStatement)
-    };
-    for pages in [&mut news, &mut others] {
-        pages.sort_by(|(a_score, _, a), (b_score, _, b)| {
-            b_score
-                .total_cmp(a_score)
-                .then_with(|| (is_other(a), a.is_paywalled).cmp(&(is_other(b), b.is_paywalled)))
-        });
+    if let Some(pages) = pages {
+        candidates = choose(candidates, topic, news_places * READ_PER_PLACE, WEB_PLACES * READ_PER_PLACE);
+        let read = parallel::map(&candidates, |candidate| Ok(pages.read(&candidate.source.url)))?;
+        for (candidate, page) in candidates.iter_mut().zip(read) {
+            candidate.read(page.unwrap_or_default());
+        }
     }
+    let kept = choose(candidates, topic, news_places, WEB_PLACES);
+    kept.iter().for_each(|candidate| searches[candidate.index].kept += 1);
+    Ok((kept.into_iter().map(|candidate| (candidate.source, candidate.page)).collect(), searches))
+}
 
-    let mut kept: Vec<SearchSource> = Vec::new();
-    for (pages, places, per_site) in [
-        (&news, news_places, SITE_PLACES),
-        (&others, WEB_PLACES, SITE_PLACES),
-        (&news, WEB_PLACES, SITE_PLACES),
-        (&others, WEB_PLACES, WEB_PLACES),
-        (&news, WEB_PLACES, WEB_PLACES),
+/// Give the places to the best pages of each kind.
+fn choose(candidates: Vec<Candidate>, topic: &Topic, news_places: usize, places: usize) -> Vec<Candidate> {
+    let now = py::now();
+    let is_other = |source: &SearchSource| {
+        !matches!(source.source_tier, SourceTier::OfficialPrimary | SourceTier::OfficialStatement)
+    };
+    let mut ranked: Vec<_> = candidates.into_iter().map(|one| (one.score(topic, now), one)).collect();
+    ranked.sort_by(|(a_score, a), (b_score, b)| {
+        let rank = |source: &SearchSource| (is_other(source), source.is_paywalled);
+        b_score.total_cmp(a_score).then_with(|| rank(&a.source).cmp(&rank(&b.source)))
+    });
+    let (mut news, mut others): (Vec<_>, Vec<_>) = ranked
+        .into_iter()
+        .map(|(_, one)| Some(one))
+        .partition(|one| one.as_ref().is_some_and(|c| c.is_news(now)));
+
+    let mut kept: Vec<Candidate> = Vec::new();
+    for (from_news, places, per_site) in [
+        (true, news_places, SITE_PLACES),
+        (false, places, SITE_PLACES),
+        (true, places, SITE_PLACES),
+        (false, places, places),
+        (true, places, places),
     ] {
-        for (_, index, page) in pages {
-            if kept.len() == places {
-                break;
-            }
-            // Agencies sell one story to many sites.
-            let is_known = |other: &SearchSource| {
-                other.url == page.url || page.title.is_some() && other.title == page.title
+        for candidate in if from_news { &mut news } else { &mut others } {
+            let Some(source) = candidate.as_ref().map(|one| &one.source).filter(|_| kept.len() < places)
+            else {
+                continue;
             };
-            let same_site = kept.iter().filter(|other| site(other) == site(page)).count();
+            // Agencies sell one story to many sites.
+            let is_known = |other: &Candidate| {
+                let other = &other.source;
+                other.url == source.url || source.title.is_some() && other.title == source.title
+            };
+            let same_site = kept.iter().filter(|other| site(&other.source) == site(source)).count();
             if same_site < per_site && !kept.iter().any(is_known) {
-                kept.push(page.clone());
-                searches[*index].kept += 1;
+                kept.extend(candidate.take());
             }
         }
     }
-    (kept, searches)
+    kept
 }
 
 fn site(result: &SearchSource) -> String {
     let host = result.domain.clone().or_else(|| domain(Some(&result.url))).unwrap_or_default();
-    host.trim_start_matches("www.").to_string()
+    host.trim_start_matches("www.").trim_end_matches('.').to_string()
 }
 
 /// Every question asks for recent news and for pages of any age. Some have a third search.
@@ -280,22 +355,15 @@ fn names(topic: &Topic) -> Vec<String> {
     names.join(" ").to_lowercase().split(' ').filter(|name| !name.is_empty()).map(str::to_string).collect()
 }
 
-/// How well a news story fits the search, and how new it is. `None` when it has no word of the search,
-/// or none of the names.
-fn news_relevance(
-    wanted: &Terms,
-    names: &[String],
-    result: &SearchSource,
-    now: DateTime<Utc>,
-) -> Option<f64> {
+/// How well a news story fits the search. `None` when it has no word of the search, or none of the
+/// names.
+fn news_relevance(wanted: &Terms, names: &[String], result: &SearchSource) -> Option<f64> {
     let text = expand_lower(&normalize(&[result.title.as_deref(), Some(&result.excerpt)]));
     let repeated = shared(&terms(&text), wanted);
     if repeated == 0 || !names.is_empty() && !names.iter().any(|name| text.contains(name)) {
         return None;
     }
-    // A story of today counts as much as one with every word. After a week it is half of that.
-    let weeks = result.published_at.map(|time| hours_since(time, now) / (24.0 * 7.0));
-    Some(repeated as f64 / wanted.len() as f64 + weeks.map_or(0.0, |weeks| 1.0 / (1.0 + weeks)))
+    Some(repeated as f64 / wanted.len() as f64)
 }
 
 pub fn search_relevance(topic: &Topic, result: &SearchSource) -> f64 {

@@ -1,5 +1,6 @@
 //! Works out what exactly the question asks, and opens the analysis run.
 
+use chrono::{DateTime, Utc};
 use ib_core::drafts::RuleParseDraft;
 use ib_core::enums::*;
 use ib_core::ledger;
@@ -23,11 +24,13 @@ impl Run<'_> {
         &self,
         request: &mut AnalysisRequest,
         market: Option<&Market>,
+        opened: Option<DateTime<Utc>>,
     ) -> Result<(RuleParse, String)> {
         progress::running(request, "rule_parse", "Interpreting the rules, deadline, and resolution logic.");
         self.save(request)?;
 
         let mut context = vec![
+            format!("today_utc: {}", py::now().date_naive()),
             format!("request_mode: {}", request.mode),
             format!("input_type: {}", request.input_type),
             format!("input_text: {}", request.input_text),
@@ -40,17 +43,19 @@ impl Run<'_> {
             context.push(format!("deadline_text: {}", deadline.as_str().unwrap_or_default()));
         }
         let expiry = market.and_then(|market| market.expiry_at).map(py::isoformat);
+        let opened = opened.map(py::isoformat);
         if let Some(market) = market {
             context.push(format!("market_title: {}", market.title));
             context.push(format!("market_rules: {}", market.rules_text.as_deref().unwrap_or_default()));
             context
                 .push(format!("market_description: {}", market.description.as_deref().unwrap_or_default()));
+            context.push(format!("market_opened: {}", opened.as_deref().unwrap_or("unknown")));
             context.push(format!("market_expiry: {}", expiry.as_deref().unwrap_or_default()));
         }
-        let prompt = crate::fill(include_str!("../prompts/rule_parse_v2.txt"), &context);
+        let prompt = crate::fill(include_str!("../prompts/rule_parse_v3.txt"), &context);
         let call = ModelCall::new::<RuleParseDraft>(
             "rule_parse",
-            "rule_parse_v2",
+            "rule_parse_v3",
             "Return conservative structured JSON only.",
             &prompt,
         );
@@ -93,7 +98,9 @@ impl Run<'_> {
             deadline_provenance: json!({
                 "source": source,
                 "input_deadline": deadline,
+                "market_opened": opened,
                 "market_expiry": expiry,
+                "starts_utc": draft.starts_utc.map(py::isoformat),
             }),
             template_detected: draft.template_detected,
             created_at: py::now(),
@@ -217,6 +224,7 @@ pub fn fallback_rules(request: &AnalysisRequest, market: Option<&Market>) -> Rul
         no_condition,
         deadline_text,
         deadline_utc: None,
+        starts_utc: None,
         timezone_text: has_deadline.then(|| "UTC".into()),
         resolution_definition: filled(market.and_then(|market| market.rules_text.as_ref()))
             .or_else(|| Some(question.clone())),

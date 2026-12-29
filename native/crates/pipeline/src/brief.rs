@@ -25,10 +25,9 @@ impl Run<'_> {
     }
 }
 
-/// The first two scored factors for one side.
+/// The two heaviest factors for one side.
 fn scored(factors: &[Factor], stance: Stance) -> Vec<&Option<String>> {
-    let is_scored = |factor: &&Factor| factor.used_in_scoring && factor.stance == stance;
-    factors.iter().filter(is_scored).take(2).map(|factor| &factor.rationale).collect()
+    scoring::strongest(factors, stance).into_iter().take(2).map(|factor| &factor.rationale).collect()
 }
 
 pub fn brief_context(found: &Findings, forecast: &Forecast) -> Vec<String> {

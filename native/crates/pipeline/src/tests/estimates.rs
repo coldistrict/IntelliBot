@@ -6,7 +6,7 @@ use ib_core::{deadline, scoring};
 
 use super::*;
 use crate::Findings;
-use crate::blind::blind_prompt;
+use crate::blind::{blind_prompt, names_a_price};
 use crate::brief::{brief_context, fallback_brief};
 use crate::forecast::{Estimate, numeric_gate, priced_in, qualitative_label, recommend, score};
 use crate::publish::quality;
@@ -271,6 +271,116 @@ fn the_brief_has_the_numbers_as_python_wrote_them() {
     });
 }
 
+/// Facts that settle nothing correct a price. Alone they do not make a number.
+#[test]
+fn indications_need_a_market_price_to_start_from() {
+    let rules = rules("Will inflation be 3.4% or higher?", ClaimFamily::MacroPolicy);
+    let market = Market { no_ask: Some(0.6), ..market("1", "Will inflation be 3.4% or higher?") };
+    two_sided(|items, facts| {
+        let indication =
+            |id| Factor { evidence_role: EvidenceRole::Background, ..factor(id, Stance::Yes, 0.05) };
+        let run = |market, factors: &[Factor]| {
+            let found = Findings { rules: &rules, market, evidence: items, social: None, facts, factors };
+            score(&found, &[], py::now())
+        };
+        let with_price = run(Some(&market), &[indication(1), indication(2)]);
+        assert_eq!(
+            with_price.estimate.unwrap().p,
+            py::round(scoring::sigmoid(scoring::logit(Some(0.41)) + 0.1), 4)
+        );
+        assert_eq!(with_price.recommendation.confidence_label, ConfidenceLabel::Low);
+        assert!(with_price.estimate_note.unwrap().contains("none settles the question"));
+
+        let without = run(None, &[indication(1), indication(2)]);
+        assert!(without.estimate.is_none());
+        assert_eq!(without.qualitative_label, QualitativeLabel::LeansYes);
+        assert!(without.estimate_note.unwrap().contains("without a market price"));
+        // Proof carries a number without a market, as before.
+        assert!(run(None, &[indication(1), factor(2, Stance::Yes, 0.1)]).estimate.is_some());
+        assert!(run(Some(&market), &[]).estimate.is_none(), "without any evidence there is no number");
+    });
+}
+
+#[test]
+fn the_blind_question_has_the_dates_and_the_context() {
+    let day = |text: &str| py::parse_time(text);
+    let rules = RuleParse {
+        deadline_utc: day("2027-01-01"),
+        deadline_provenance: json!({"starts_utc": "2026-12-24T17:17:00+00:00"}),
+        ..rules("Will Bitcoin dip to $47,500 in December?", ClaimFamily::OfficialEvent)
+    };
+    let page =
+        Source { published_at: day("2026-12-28T09:00:00Z"), ..news(SourceTier::ReputableNews, "Text") };
+    let input = source(SourceKind::ManualInput, SourceTier::OfficialStatement, "Rules");
+    let claim = |id, text: &str, date| FactClaim {
+        id,
+        event_date: day(date),
+        ..fact(text, ClaimType::Fact, Directness::Direct)
+    };
+    let facts = [
+        (claim(1, "Bitcoin fell to $47,120.", "2026-12-27"), &page),
+        (claim(2, "Bitcoin fell to $40,832.", "2026-12-05"), &page),
+        (claim(3, "The exchange closes its books on Thursday.", ""), &page),
+        (claim(4, "Polymarket traders give it 78%.", ""), &page),
+        (claim(5, "Odds of a dip rose.", ""), &page),
+        (claim(6, "This resolves to Yes if it dips.", ""), &input),
+        (claim(7, "Nobody confirmed this.", ""), &page),
+    ];
+    let mut facts = facts;
+    facts[6].0.verifier_status = VerifierStatus::Rejected;
+    let role = |id, evidence_role, used_in_scoring| Factor {
+        evidence_role,
+        used_in_scoring,
+        strength: Strength::Weak,
+        ..factor(id, if used_in_scoring { Stance::Yes } else { Stance::Neutral }, 0.1)
+    };
+    use EvidenceRole::*;
+    let factors = [
+        role(1, DirectSupport, true),
+        role(2, Background, true),
+        role(3, Timing, false),
+        role(4, Background, true),
+        role(5, Background, false),
+        role(6, Background, false),
+        role(7, Background, false),
+    ];
+    let found = Findings {
+        rules: &rules,
+        market: None,
+        evidence: &[],
+        social: None,
+        facts: &facts,
+        factors: &factors,
+    };
+    let prompt = blind_prompt(&found);
+    let expected = "events_count_from: 2026-12-24
+deadline_utc: 2027-01-01
+verified_evidence:
+- kind=direct stance=yes strength=weak event_date=2026-12-27 published=2026-12-28 source_tier=reputable_news fact: Bitcoin fell to $47,120.
+- kind=indication stance=yes strength=weak event_date=2026-12-05 published=2026-12-28 source_tier=reputable_news fact: Bitcoin fell to $40,832.
+context (not judged to favor a side):
+- event_date=unknown published=2026-12-28 source_tier=reputable_news fact: The exchange closes its books on Thursday.
+
+Estimate";
+    assert!(prompt.contains(expected), "{prompt}");
+    for left_out in ["78%", "Odds of", "This resolves", "Nobody"] {
+        assert!(!prompt.contains(left_out), "{left_out}");
+    }
+
+    for (text, expected) in [
+        ("CME FedWatch showed a 78% chance of a hike.", true),
+        ("Markets were pricing in a hike in January.", true),
+        ("Traders now expect a hike.", true),
+        ("Consumer prices in November rose 3.7%.", false),
+        ("The futures market in Chicago was closed.", false),
+    ] {
+        assert_eq!(names_a_price("Will the Fed raise rates?", text), expected, "{text}");
+    }
+    // A question about odds may hear about odds.
+    let rules = RuleParse { question_text: "Will the odds of a dip rise?".into(), ..rules.clone() };
+    assert!(blind_prompt(&Findings { rules: &rules, ..found }).contains("Odds of a dip rose."));
+}
+
 #[test]
 fn the_blind_question_never_mentions_the_market() {
     let rules = rules("Will the tariff take effect by September?", ClaimFamily::OfficialEvent);
@@ -289,11 +399,12 @@ fn the_blind_question_never_mentions_the_market() {
     let prompt = blind_prompt(&found);
     assert!(prompt.contains("Never use market prices"));
     assert!(prompt.contains(
-        "- stance=yes strength=strong source_tier=official_primary fact: The filing was confirmed."
+        "- kind=direct stance=yes strength=strong event_date=unknown published=unknown \
+         source_tier=official_primary fact: The filing was confirmed."
     ));
     assert!(!prompt.contains("Secret") && !prompt.contains("0.4"));
     found.factors = &[];
-    assert!(blind_prompt(&found).contains("verified_evidence:\n- none gathered\n\nEstimate"));
+    assert!(blind_prompt(&found).contains("verified_evidence:\n- none gathered\n"));
 }
 
 #[test]

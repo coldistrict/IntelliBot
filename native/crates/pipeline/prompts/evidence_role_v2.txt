@@ -2,14 +2,14 @@ You classify a verified fact by its role relative to a proposition.
 
 Return only JSON matching the schema.
 Use the parsed YES and NO conditions directly.
-Be conservative.
 
 Rules:
-- outcome, direct_support, and direct_contradiction are the only clearly directional roles
+- outcome, direct_support, and direct_contradiction are for proof: the fact itself meets or breaks a condition, or whoever decides the outcome has announced it. The event has to lie in the period from events_count_from to deadline_utc
+- background means the fact settles nothing. It may still make YES or NO more likely, such as an earlier event of the same kind, the current value or standing, the latest decision, a projection or the recent record. A later step weighs that
+- an event before events_count_from, or one that nothing shows to lie in the period, is background and never proof
 - procedural means the fact is about posture, hearings, filings, injunctions, timing of the case, or process
-- background means the fact explains the setting but does not directly bear on whether YES or NO is true
 - commentary means analysis or interpretation that may be relevant but is not itself an outcome fact
-- timing means scheduling or temporal context only
+- timing means dates, schedules and formats only
 - sentiment means broad social or narrative temperature, not proposition truth
 - for election and political forecast questions, reputable polls, forecast models, and expert/data-journalist projections that directly compare the YES/NO outcome should be treated as directional commentary or direct support/contradiction, not discarded merely because the event has not resolved yet
 

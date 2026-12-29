@@ -238,6 +238,106 @@ fn a_claim_links_to_the_market_that_asks_the_same() {
     assert_eq!(finished(&db, alone).market_id, None);
 }
 
+/// The dates on their way from the market and the page through the models into the database.
+#[test]
+fn the_dates_reach_every_model_and_are_saved() {
+    let title = "Will Bitcoin dip to $47,500 in December 2038?";
+    let excerpt = "Bitcoin slips again. ".repeat(6);
+    let page = SearchSource {
+        published_at: py::parse_time("2038-12-29T08:00:00Z"),
+        ..result("https://coins.org/a", "Bitcoin slips", &excerpt, SourceTier::ReputableNews)
+    };
+    struct Coins;
+    impl PageReader for Coins {
+        fn read(&self, _: &str) -> Option<WebPage> {
+            let text = "Bitcoin fell to $47,120 on December 5 and trades at $47,676 today. ".repeat(6);
+            Some(WebPage { text: Some(text), published_at: py::parse_time("2038-12-28T08:00:00Z") })
+        }
+    }
+    let db = TestDb::new();
+    let rules = |request: &AnalysisRequest| RuleParseDraft {
+        starts_utc: py::parse_time("2038-12-24T17:17:00Z"),
+        ..fallback_rules(request, None)
+    };
+    let id = add_request(&db, title, |request| {
+        request.input_type = InputType::MarketId;
+        request.input_text = "coins".into();
+    });
+    let draft =
+        serde_json::to_value(rules(&AnalysisRequest { input_text: title.into(), ..request(&db, id) }));
+    let draft = draft.unwrap();
+    let answer = move |call: &ModelCall| {
+        let is_low = call.user_prompt.contains("fact: Bitcoin fell");
+        let fact = |text: &str, day: Value| {
+            json!({"normalized_fact": text, "exact_quote": text, "claim_type": "fact",
+                   "directness": "direct", "event_date": day})
+        };
+        Ok(match call.task_name {
+            "rule_parse" => draft.clone(),
+            "fact_extract" => json!({"facts": [
+                fact("Bitcoin fell to $47,120 on December 5.", json!("2038-12-05")),
+                fact("Bitcoin trades at $47,676.", json!("28 December")),
+            ]}),
+            "fact_verify" => json!({"verifier_status": "supported"}),
+            "evidence_role" => json!({"evidence_role": "background"}),
+            "evidence_adjudication" => json!({
+                "stance": "yes", "strength": "medium", "used_in_scoring": true, "rationale": "r",
+                "evidence_role": if is_low { "outcome" } else { "background" },
+                "relevance_score": 0.8, "reliability_score": 0.8, "directional_score": 0.4,
+            }),
+            _ => return Err(Error::provider("ConnectError", "provider down")),
+        })
+    };
+    let openai = Arc::new(FakeModel { samples: Some(Ok(vec![0.7; 5])), ..FakeModel::new(answer) });
+    let expiry_at = py::parse_time("2039-01-01T05:00:00Z");
+    let market = Market { expiry_at, ..market("coins", title) };
+    let created_at = py::parse_time("2038-12-24T17:17:00Z");
+    let records = vec![MarketRecord { created_at, ..MarketRecord::from(&market) }];
+    Processor {
+        openai: openai.clone(),
+        search: Arc::new(FakeSearch { results: vec![page], is_down: false }),
+        markets: Arc::new(FakeMarkets { records, ..FakeMarkets::default() }),
+        pages: Arc::new(Coins),
+        enable_remote_calls: true,
+        ..offline(&db)
+    }
+    .process_request(id);
+
+    let run = finished(&db, id);
+    let calls = openai.calls.lock().unwrap();
+    let asked = |task: &str, line: &str| {
+        let mut prompts = calls.iter().filter(|(name, _)| name == task).map(|(_, prompt)| prompt).peekable();
+        assert!(prompts.peek().is_some() && prompts.all(|prompt| prompt.contains(line)), "{task}: {line}");
+    };
+    asked("rule_parse", "market_opened: 2038-12-24T17:17:00+00:00\n");
+    for task in ["fact_extract", "fact_verify", "evidence_role", "evidence_adjudication"] {
+        if task != "fact_verify" {
+            asked(task, "events_count_from: 2038-12-24\n");
+            asked(task, &format!("today_utc: {}\n", py::now().date_naive()));
+        }
+    }
+    let news = |(task, prompt): &&(String, String)| task != "rule_parse" && prompt.contains("47,120");
+    for (task, prompt) in calls.iter().filter(news).filter(|(task, _)| task != "blind_probability") {
+        assert!(prompt.contains("source_published: 2038-12-28\n"), "{task} takes the date of the page");
+    }
+    let low = calls
+        .iter()
+        .find(|(task, prompt)| task == "evidence_adjudication" && prompt.contains("fact: Bitcoin fell"));
+    assert!(low.unwrap().1.contains("event_date: 2038-12-05\n"));
+    asked("blind_probability", "event_date=2038-12-05 published=2038-12-28");
+
+    let provenance = save(&db, |s| RuleParse::find(s, run.rule_parse_id)).unwrap().deadline_provenance;
+    assert_eq!(provenance["starts_utc"], "2038-12-24T17:17:00+00:00");
+    let facts = save(&db, |s| FactClaim::select(s, "WHERE analysis_run_id = $1 ORDER BY id", &[&run.id]));
+    let days: Vec<_> = facts.iter().map(|fact| fact.event_date).collect();
+    assert_eq!(days, [py::parse_time("2038-12-05"), None], "a day that cannot be read is only missing");
+    let factors = save(&db, |s| Factor::select(s, "WHERE analysis_run_id = $1 ORDER BY id", &[&run.id]));
+    let seen: Vec<_> = factors.iter().map(|f| (f.evidence_role, f.used_in_scoring, f.strength)).collect();
+    use EvidenceRole::Background;
+    assert_eq!(seen, [(Background, true, Strength::Weak), (Background, true, Strength::Medium)]);
+    assert!(run.p_hat.unwrap() > run.market_mid_prob.unwrap());
+}
+
 #[test]
 fn a_rerun_reads_the_market_again_and_stops_when_it_is_gone() {
     let db = TestDb::new();

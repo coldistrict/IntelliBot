@@ -10,10 +10,10 @@ An analysis joins a queue, and the report shows each stage as the [pipeline](../
 
 ## Inspect the evidence
 
-1. **Rules.** The parser identifies the question, Yes and No conditions, deadline and potential ambiguity. Templates cover official events, macro policy, legal cases, narrative questions and general claims. Template choice affects retrieval, permitted evidence roles and uncertainty.
+1. **Rules.** The parser identifies the question, Yes and No conditions, the period in which events count and potential ambiguity. Templates cover official events, macro policy, legal cases, narrative questions and general claims. Template choice affects retrieval, permitted evidence roles and uncertainty.
 2. **Sources.** Search results, economic data and optional X research depend on [configured providers](SETUP.md#what-leaves-your-mac). The claim and market rules supply context. The app ranks passages, flags contamination and can use excerpts when full text is unavailable.
 3. **Facts.** It checks candidate statements against passages and labels them supported, ambiguous or rejected. This measures support in the text. A source can still be wrong or out of date.
-4. **Direction.** For eligible material, the app can combine judgments from OpenAI and Grok about relevance, reliability and direction. When model judgments are unavailable, rules can take over. A procedural update, for example, can explain a court case without supporting either outcome.
+4. **Direction.** For eligible material, the app can combine judgments from OpenAI and Grok about relevance, reliability and direction. When model judgments are unavailable, rules can take over. A procedural update, for example, can explain a court case without supporting either outcome. A fact that settles nothing can still make one side more likely. The report calls it an indication and gives it less weight.
 
 Open **Calculation** in a report for the rules, factors, uncertainty and recommendation math, and **Evidence** for every source. **Show in Calculation** leads from a reason to its factor. See the [source policy](SOURCE_POLICY.md) for weights and exclusions.
 
@@ -27,7 +27,7 @@ log_odds    = ln(prior / (1 - prior))
 p_hat       = 1 / (1 + exp(-(log_odds + evidence)))
 ```
 
-The signed weights of eligible factors add to the log odds. The social contribution and crowd adjustment have separate caps. The combined update is limited to ±2.5. The app can withhold the number when there is no qualifying directional signal or the absolute net update is below 0.02. A single factor can be enough, with a caution.
+The signed weights of eligible factors add to the log odds. The social contribution and crowd adjustment have separate caps. The combined update is limited to ±2.5. The app withholds the number when there is no qualifying directional signal or the absolute net update is below 0.02. It also does so when nothing but [indications](SOURCE_POLICY.md#how-a-fact-gets-weight) is there and no market price to correct. A single factor can be enough, with a caution.
 
 In the [Aurora Line example](../README.md#why-618-yes-can-still-mean-no-edge), the official timetable adds 0.45 and the signal fault subtracts 0.13. Adding 0.32 to the log odds of 0.54 gives 0.6178 after conversion back to probability. Subtracting the prior gives 0.0778, displayed as +7.8 percentage points. The [blind read](BLIND_READ.md) is calculated separately.
 

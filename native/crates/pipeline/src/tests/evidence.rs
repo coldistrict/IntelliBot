@@ -1,11 +1,12 @@
 //! What a question means, which sources fit it and which side a fact supports.
 
-use ib_core::drafts::EvidenceAdjudicationDraft;
+use ib_core::drafts::{EvidenceAdjudicationDraft, FactorMappingDraft};
+use ib_core::scoring::{is_indication, role_name, strongest};
 
 use super::*;
-use crate::factors::{combine, fixed_mapping};
+use crate::factors::{combine, fixed_mapping, weigh};
 use crate::facts::{fallback_facts, share_places};
-use crate::passages::{chunks, contamination, document_text};
+use crate::passages::{address, chunks, contamination, document_text};
 use crate::roles::{corrected_role, fallback_role};
 use crate::text::{domain, expand, terms};
 use crate::topic::Topic;
@@ -312,6 +313,196 @@ fn two_model_judges_are_averaged() {
     );
 }
 
+const BITCOIN: &str = "Will Bitcoin dip to $47,500 in December?";
+
+/// The factor for a fact when both judges answer with this role and direction.
+fn both(question: &str, fact: &FactClaim, source: &Source, role: &str, direction: f64) -> FactorMappingDraft {
+    let judges = [judgment(direction, 0.8, role, "One."), judgment(direction, 0.8, role, "Two.")];
+    let family = questions::detect_template(question);
+    let family = if family == TemplateKey::MacroPolicy {
+        ClaimFamily::MacroPolicy
+    } else {
+        ClaimFamily::OfficialEvent
+    };
+    combine(&Topic::new(&rules(question, family)), source, fact, &judges)
+}
+
+fn as_factor(id: i32, mapping: &FactorMappingDraft) -> Factor {
+    Factor {
+        stance: mapping.stance,
+        strength: mapping.strength,
+        evidence_role: mapping.evidence_role,
+        used_in_scoring: mapping.used_in_scoring,
+        final_weight: 0.0,
+        template_multiplier: 1.0,
+        ..factor(id, Stance::Yes, 0.0)
+    }
+}
+
+#[test]
+fn a_fact_that_settles_nothing_still_counts_when_it_favors_a_side() {
+    let fed = "Will the Fed raise interest rates in January?";
+    for (question, text, direction, expected) in [
+        (BITCOIN, "Bitcoin traded at $47,676 on December 28.", 0.35, Some(Stance::Yes)),
+        ("Will Ada Berg win the Harbor Open?", "Ada Berg lost in round seven today.", -0.3, Some(Stance::No)),
+        (fed, "The Fed raised its rate by 25 basis points on December 9.", 0.3, Some(Stance::Yes)),
+        // Words that once meant a mere date.
+        (fed, "Its projections show a rate of 4.6% by the end of 2027.", 0.3, Some(Stance::Yes)),
+        (fed, "The committee has twelve voting members.", 0.05, None),
+    ] {
+        let source = news(SourceTier::ReputableNews, text);
+        let mapping = both(question, &reported(text), &source, "background", direction);
+        assert_eq!(mapping.used_in_scoring.then_some(mapping.stance), expected, "{text}");
+        let factor = as_factor(1, &mapping);
+        assert_eq!(is_indication(&factor), expected.is_some());
+        assert_eq!(role_name(&factor), if expected.is_some() { "indication" } else { "background" });
+    }
+    // Dates, moods, the question itself and social pages count for nothing, whatever the judges say.
+    let text = "Bitcoin traded at $47,676 on December 28.";
+    let page = news(SourceTier::ReputableNews, text);
+    for role in ["timing", "procedural", "sentiment", "commentary"] {
+        assert!(!both(BITCOIN, &reported(text), &page, role, 0.5).used_in_scoring, "{role}");
+    }
+    let input = source(SourceKind::ManualInput, SourceTier::OfficialStatement, text);
+    let social = Source { domain: Some("www.youtube.com".into()), ..page.clone() };
+    for source in [input, social] {
+        assert!(!both(BITCOIN, &reported(text), &source, "background", 0.5).used_in_scoring);
+    }
+}
+
+#[test]
+fn proof_needs_the_word_of_every_judge() {
+    let text = "Bitcoin fell to $47,120 on December 27.";
+    let rules = rules(BITCOIN, ClaimFamily::OfficialEvent);
+    let role = |one, other| {
+        let judges = [judgment(0.8, 0.8, one, ""), judgment(0.8, 0.8, other, "")];
+        let source = news(SourceTier::ReputableNews, text);
+        combine(&Topic::new(&rules), &source, &reported(text), &judges).evidence_role
+    };
+    assert_eq!(role("outcome", "direct_support"), EvidenceRole::DirectSupport);
+    assert_eq!(role("direct_support", "background"), EvidenceRole::Background);
+    assert_eq!(role("direct_support", "timing"), EvidenceRole::Background);
+}
+
+#[test]
+fn only_proof_is_strong() {
+    let text = "Bitcoin fell to $47,120 on December 27.";
+    for (role, expected) in [
+        ("direct_support", Strength::Strong),
+        ("background", Strength::Medium),
+        ("commentary", Strength::Medium),
+    ] {
+        let judge = EvidenceAdjudicationDraft { strength: Strength::Strong, ..judgment(0.9, 0.9, role, "") };
+        let rules = rules(BITCOIN, ClaimFamily::OfficialEvent);
+        let source = news(SourceTier::ReputableNews, text);
+        let mapping = combine(&Topic::new(&rules), &source, &reported(text), &[judge.clone(), judge]);
+        assert_eq!(mapping.strength, expected, "{role}");
+    }
+}
+
+#[test]
+fn an_event_from_before_the_period_is_no_proof() {
+    use EvidenceRole::*;
+    let day = |text: &str| py::parse_time(text);
+    let opened = "2026-12-24T17:17:00+00:00";
+    let text = "Bitcoin fell below $47,500.";
+    for (starts, event, published, expected) in [
+        (opened, "2026-12-05", "2026-12-28", (Background, Strength::Weak)),
+        (opened, "2026-12-23", "2026-12-28", (Background, Strength::Weak)),
+        // A page cannot report what happened after its own date.
+        (opened, "", "2026-12-20", (Background, Strength::Weak)),
+        // Good evidence stays proof: an event of the first day or later, and one without any date.
+        (opened, "2026-12-24", "2026-12-28", (DirectSupport, Strength::Medium)),
+        (opened, "2026-12-27", "2026-12-28", (DirectSupport, Strength::Medium)),
+        (opened, "2026-12-27", "2026-12-20", (DirectSupport, Strength::Medium)),
+        (opened, "", "2026-12-28", (DirectSupport, Strength::Medium)),
+        (opened, "", "", (DirectSupport, Strength::Medium)),
+        // So does everything when earlier events count as well.
+        ("", "2026-02-05", "2026-02-06", (DirectSupport, Strength::Medium)),
+    ] {
+        let rules = RuleParse {
+            deadline_provenance: json!({"starts_utc": day(starts).map(py::isoformat)}),
+            ..rules(BITCOIN, ClaimFamily::OfficialEvent)
+        };
+        let topic = Topic::new(&rules);
+        let source = Source { published_at: day(published), ..news(SourceTier::ReputableNews, text) };
+        let fact = FactClaim { event_date: day(event), ..reported(text) };
+        let judges = [judgment(0.8, 0.8, "direct_support", ""), judgment(0.8, 0.8, "direct_support", "")];
+        let mapping = combine(&topic, &source, &fact, &judges);
+        assert_eq!((mapping.evidence_role, mapping.strength), expected, "{event} {published}");
+        assert!(mapping.used_in_scoring, "it still says something about the time that counts");
+        assert_eq!(mapping.rationale.unwrap().contains("before the period"), expected.0 == Background);
+
+        // The date from a search shows nothing.
+        let found = Source { metadata_json: json!({"date_from": "search"}), ..source.clone() };
+        assert_eq!(topic.is_too_early(&found, &fact), expected.0 == Background && !event.is_empty());
+
+        // Without a model nothing can weigh such an event, so it stays context.
+        let fact = FactClaim { evidence_role: DirectSupport, ..fact };
+        assert_eq!(fixed_mapping(&topic, &source, &fact).used_in_scoring, expected.0 == DirectSupport);
+    }
+}
+
+#[test]
+fn a_dated_event_is_not_a_schedule() {
+    let question = "Will the truce between the US and Iran hold?";
+    for text in ["The US struck Iran on January 3.", "The US struck Iran on July 8."] {
+        let mapping = both(
+            question,
+            &reported(text),
+            &news(SourceTier::ReputableNews, text),
+            "direct_contradiction",
+            -0.8,
+        );
+        assert_eq!((mapping.stance, mapping.evidence_role), (Stance::No, EvidenceRole::DirectContradiction));
+    }
+    // What is only expected is no proof.
+    let text = "The White House expects a new strike this week.";
+    let mapping =
+        both(question, &reported(text), &news(SourceTier::ReputableNews, text), "direct_contradiction", -0.8);
+    assert_eq!((mapping.stance, mapping.evidence_role), (Stance::No, EvidenceRole::Background));
+}
+
+#[test]
+fn many_indications_weigh_less_than_one_proof() {
+    let fact = |id, url: &str| FactClaim {
+        id,
+        uniqueness_group: Some(url.into()),
+        ..reported("The Fed raised its rate on December 9.")
+    };
+    let indication = |id, stance| Factor {
+        strength: Strength::Medium,
+        evidence_role: EvidenceRole::Background,
+        ..factor(id, stance, 0.0)
+    };
+    let weights = |factors: &mut [Factor], url: fn(i32) -> String| {
+        let facts: Vec<_> = factors.iter().map(|factor| fact(factor.id, &url(factor.id))).collect();
+        weigh(&facts.iter().collect::<Vec<_>>(), factors);
+        factors.iter().map(|factor| factor.final_weight).collect::<Vec<_>>()
+    };
+    let own_page = |id: i32| format!("https://{id}.org");
+    let mut factors: Vec<_> = (1..=12).map(|id| indication(id, Stance::Yes)).collect();
+    // The strongest one counts in full wherever it stands.
+    factors[0].strength = Strength::Weak;
+    let many = weights(&mut factors, own_page);
+    assert_eq!(many[1..4], [0.0637, 0.0318, 0.0159]);
+    assert!(many[0] < 0.0001);
+    assert_eq!(strongest(&factors, Stance::Yes)[0].id, 2, "a report begins with the heaviest");
+    let proof = Factor { evidence_role: EvidenceRole::DirectSupport, ..factor(1, Stance::Yes, 0.0) };
+    let direct = FactClaim { directness: Directness::Direct, ..fact(1, "") };
+    let mut one = [proof.clone()];
+    weigh(&[&direct], &mut one);
+    assert!(many.iter().sum::<f64>() < one[0].final_weight, "{many:?} {}", one[0].final_weight);
+
+    // Each side has its own count, and several from one page are no worse than from many.
+    let mut sides = [indication(1, Stance::Yes), indication(2, Stance::No), indication(3, Stance::Yes)];
+    assert_eq!(weights(&mut sides, |_| "https://a.org".into()), [0.0637, 0.0637, 0.0318]);
+    // A second proof from one page counts a quarter, as before.
+    let mut proofs = [proof.clone(), Factor { id: 2, ..proof }];
+    let [first, second] = weights(&mut proofs, |_| "https://a.org".into())[..] else { panic!() };
+    assert_eq!(second, py::round(first / 4.0, 4));
+}
+
 #[test]
 fn an_earlier_job_is_not_evidence_against_a_new_appointment() {
     let text = "On 31 May 2010, Mourinho was unveiled as the new manager of Real Madrid.";
@@ -364,24 +555,16 @@ fn blocked_pages_are_recognized() {
     assert_eq!(contamination("The court denied access to the file."), None);
 }
 
-struct OnePage(String);
-
-impl PageReader for OnePage {
-    fn read(&self, _: &str) -> Option<String> {
-        Some(self.0.clone())
-    }
-}
-
 #[test]
 fn a_page_replaces_the_excerpt_only_when_it_says_enough() {
     let page = |kind| Source {
         url: Some("https://a.org".into()),
         ..source(kind, SourceTier::ReputableNews, "Short.")
     };
-    let read = |kind, length| document_text(&page(kind), Some(&OnePage("é".repeat(length)))).1;
-    assert_eq!(read(SourceKind::News, 300), "trafilatura");
-    assert_eq!(read(SourceKind::News, 299), "excerpt_fallback");
-    assert_eq!(read(SourceKind::LiveSocial, 300), "excerpt_fallback");
+    let read = |length| document_text(&page(SourceKind::News), Some(&"é".repeat(length))).1;
+    assert_eq!((read(300), read(299)), ("trafilatura", "excerpt_fallback"));
+    assert_eq!(address(&page(SourceKind::News)), Some("https://a.org"));
+    assert_eq!(address(&page(SourceKind::LiveSocial)), None);
     assert_eq!(document_text(&page(SourceKind::News), None).0, "Short.\n\nhttps://a.org");
 }
 
@@ -402,4 +585,5 @@ fn words_are_compared_in_the_singular_and_short_names_in_full() {
     assert!(expand("The DOD won").contains("department of defense"));
     assert_eq!(domain(Some("https://WWW.Example.org:8080/a?b")).as_deref(), Some("www.example.org:8080"));
     assert_eq!(domain(Some("no address")), None);
+    assert_eq!(domain(Some("http://www.bls.gov./cpi.htm")).as_deref(), Some("www.bls.gov"));
 }

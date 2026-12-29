@@ -43,19 +43,8 @@ pub const LOW_SIGNAL: &[&str] = &[
 ];
 pub const SOCIAL_DOMAINS: &[&str] =
     &["facebook.com", "instagram.com", "tiktok.com", "x.com", "twitter.com", "youtube.com"];
-pub const TIMING: &[&str] = &[
-    "expected by",
-    "by the end of",
-    "early july",
-    "late june",
-    "next week",
-    "this week",
-    "in 30 days",
-    "on jan",
-    "on april",
-    "on june",
-    "on july",
-];
+pub const TIMING: &[&str] =
+    &["expected by", "by the end of", "early july", "late june", "next week", "this week", "in 30 days"];
 pub const PROCEDURAL: &[&str] = &[
     "oral argument",
     "oral arguments",

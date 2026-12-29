@@ -6,10 +6,11 @@
 use std::sync::LazyLock;
 
 use html5gum::{DefaultEmitter, StartTag, Token, Tokenizer};
-use ib_core::ports::PageReader;
+use ib_core::ports::{PageReader, WebPage};
 use ib_core::py;
 use regex::Regex;
 
+use crate::dates;
 use crate::http::Http;
 
 const USER_AGENT: &str = "Mozilla/5.0 (compatible; PolymarketCopilot/0.1; +https://polymarket.com)";
@@ -27,14 +28,16 @@ impl WebPages {
 }
 
 impl PageReader for WebPages {
-    fn read(&self, url: &str) -> Option<String> {
-        let reply = self.0.as_ref()?.get(url, &[], None).ok()?.success().ok()?;
-        let kind = &reply.content_type;
-        if !kind.contains("html") && !kind.contains("xml") && !kind.starts_with("text/") {
-            return None;
-        }
-        let plain = kind.starts_with("text/plain");
-        main_text(&reply.text).or_else(|| plain.then_some(reply.text)).filter(|text| !text.trim().is_empty())
+    fn read(&self, url: &str) -> Option<WebPage> {
+        let reply = self.0.as_ref()?.get(url, &[], None).and_then(|reply| reply.success()).ok();
+        let is_text = |kind: &str| kind.contains("html") || kind.contains("xml") || kind.starts_with("text/");
+        let Some(reply) = reply.filter(|reply| is_text(&reply.content_type)) else {
+            return Some(WebPage { text: None, published_at: dates::published(url, "", "") });
+        };
+        let plain = reply.content_type.starts_with("text/plain");
+        let text = main_text(&reply.text).or_else(|| plain.then(|| reply.text.clone()));
+        let published_at = dates::published(url, &reply.text, text.as_deref().unwrap_or_default());
+        Some(WebPage { text: text.filter(|text| !text.trim().is_empty()), published_at })
     }
 }
 

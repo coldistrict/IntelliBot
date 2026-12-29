@@ -2,12 +2,15 @@
 
 use std::sync::LazyLock;
 
+use chrono::{DateTime, Utc};
 use ib_core::enums::{ClaimFamily, Stance};
-use ib_core::rows::RuleParse;
+use ib_core::py;
+use ib_core::rows::{FactClaim, RuleParse, Source};
 use regex::Regex;
 use serde_json::Value;
 
 use crate::cues;
+use crate::facts::is_from_search;
 use crate::questions::{is_political, news_subject};
 use crate::text::{Terms, count, expand, expand_lower, has_any, has_phrase, pattern, shared, terms};
 
@@ -21,6 +24,8 @@ pub struct Topic<'a> {
     pub action: String,
     /// What a news report would call the event, for the web search.
     pub query: String,
+    /// From when on an event counts. `None` when earlier ones count as well.
+    starts: Option<DateTime<Utc>>,
     /// The question and its YES condition in lower case.
     context: String,
 }
@@ -48,9 +53,29 @@ impl<'a> Topic<'a> {
             entities: strings(&rules.entity_names).map(expand_lower).collect(),
             action: rules.action.to_lowercase(),
             query: news_subject(&rules.question_text),
+            starts: rules.deadline_provenance["starts_utc"].as_str().and_then(py::parse_time),
             context: format!("{} {}", rules.question_text, rules.yes_condition).to_lowercase(),
             rules,
         }
+    }
+
+    /// Whether a fact is from before the period of the question. A page cannot report what happened
+    /// after its own date. The date from a search does not show that: an encyclopedia has the day on
+    /// which its entry began.
+    pub fn is_too_early(&self, source: &Source, fact: &FactClaim) -> bool {
+        let latest = fact.event_date.or_else(|| source.published_at.filter(|_| !is_from_search(source)));
+        latest.zip(self.starts).is_some_and(|(day, start)| day.date_naive() < start.date_naive())
+    }
+
+    /// Today and the period of the question, for the prompts.
+    pub fn dates(&self) -> [String; 3] {
+        let day = |time: DateTime<Utc>| time.date_naive().to_string();
+        let deadline = self.rules.deadline_utc.map(day).or_else(|| self.rules.deadline_text.clone());
+        [
+            format!("today_utc: {}", day(py::now())),
+            format!("events_count_from: {}", self.starts.map_or("no limit".into(), day)),
+            format!("deadline_utc: {}", deadline.as_deref().unwrap_or("unknown")),
+        ]
     }
 
     pub fn stance(&self, text: &str) -> Stance {

@@ -81,6 +81,29 @@ pub fn factor_is_scored(factor: &Factor) -> bool {
     factor.used_in_scoring && matches!(factor.stance, Stance::Yes | Stance::No)
 }
 
+/// The scored factors for one side, the heaviest first.
+pub fn strongest(factors: &[Factor], stance: Stance) -> Vec<&Factor> {
+    let mut found: Vec<_> =
+        factors.iter().filter(|factor| factor.used_in_scoring && factor.stance == stance).collect();
+    found.sort_by(|a, b| b.final_weight.total_cmp(&a.final_weight));
+    found
+}
+
+/// Whether a scored fact only makes one side more likely and settles nothing. The database has no
+/// role for that. Of all the facts with one of these roles, only indications are scored.
+pub fn is_indication(factor: &Factor) -> bool {
+    factor.used_in_scoring
+        && matches!(factor.evidence_role, EvidenceRole::Background | EvidenceRole::Commentary)
+}
+
+/// The role as the reports name it.
+pub fn role_name(factor: &Factor) -> &'static str {
+    match factor.evidence_role {
+        EvidenceRole::Background if factor.used_in_scoring => "indication",
+        role => role.as_str(),
+    }
+}
+
 pub fn is_social(source: &Source) -> bool {
     matches!(source.source_kind, SourceKind::ManualSocial | SourceKind::LiveSocial)
 }

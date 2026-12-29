@@ -158,5 +158,6 @@ pub fn domain(url: Option<&str>) -> Option<String> {
     };
     let rest = url.split_once(':').filter(|(scheme, _)| is_scheme(scheme)).map_or(&*url, |(_, rest)| rest);
     let host = rest.strip_prefix("//")?.split(['/', '?', '#']).next()?;
-    Some(host.to_lowercase()).filter(|host| !host.is_empty())
+    // "www.bls.gov." is the same site as "www.bls.gov".
+    Some(host.trim_end_matches('.').to_lowercase()).filter(|host| !host.is_empty())
 }

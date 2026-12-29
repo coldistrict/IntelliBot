@@ -17,7 +17,7 @@ const MAX_SOURCES: usize = 15;
 
 impl Evidence {
     pub fn new(source: Source) -> Self {
-        Self { source, possible_facts: Vec::new(), passages: Vec::new() }
+        Self { source, page: None, possible_facts: Vec::new(), passages: Vec::new() }
     }
 }
 
@@ -104,12 +104,18 @@ impl Run<'_> {
         let asked = market.map_or(&topic.rules.question_text, |market| &market.title);
         let with_premium = is_set(&request.input_payload["include_premium"]);
         let found = self.search_web(topic, asked, with_premium)?;
-        let mut results: Vec<_> = found.into_iter().map(|result| ("tavily".to_string(), result)).collect();
+        let (mut results, mut pages) = (Vec::new(), Vec::new());
+        for (result, page) in found {
+            results.push(("tavily".to_string(), result));
+            pages.push(page);
+        }
         if topic.rules.template_detected == TemplateKey::MacroPolicy {
             self.read_lanes(topic, &mut results)?;
         }
         let sources = results.into_iter().map(|(lane, result)| found_source(run.id, &lane, result)).collect();
-        evidence.extend(self.save_sources(sources)?);
+        let mut found = self.save_sources(sources)?;
+        found.iter_mut().zip(pages).for_each(|(item, page)| item.page = page);
+        evidence.extend(found);
 
         evidence.truncate(MAX_SOURCES);
         let evidence = self.ground(request, topic, run, evidence)?;

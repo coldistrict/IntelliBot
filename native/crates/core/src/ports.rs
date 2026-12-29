@@ -87,9 +87,18 @@ pub trait RetrievalLane: Send + Sync {
     fn retrieve(&self, rule_parse: &RuleParse) -> Result<Vec<SearchSource>>;
 }
 
-/// Downloads a web page and returns its main text.
+/// What a web page says. A page that cannot be read may still have a date in its address.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WebPage {
+    /// The main text without menus and other clutter.
+    pub text: Option<String>,
+    /// The day it was published, by its own account.
+    pub published_at: Option<DateTime<Utc>>,
+}
+
+/// Downloads web pages. Without a network there are none.
 pub trait PageReader: Send + Sync {
-    fn read(&self, url: &str) -> Option<String>;
+    fn read(&self, url: &str) -> Option<WebPage>;
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

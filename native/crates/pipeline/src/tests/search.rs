@@ -1,6 +1,6 @@
 //! What is searched on the web, which pages are left out and which ones get a place.
 
-use chrono::TimeDelta;
+use chrono::{DateTime, TimeDelta, Utc};
 
 use super::*;
 use crate::questions::news_subject;
@@ -128,10 +128,21 @@ impl SearchClient for Web {
     }
 }
 
+/// The pages that get a place without reading any, and the searches.
+fn find(
+    client: &dyn SearchClient,
+    topic: &Topic,
+    asked: &str,
+    with_premium: bool,
+) -> (Vec<SearchSource>, Vec<Searched>) {
+    let (kept, searches) = search(client, None, topic, asked, with_premium).unwrap();
+    (kept.into_iter().map(|(page, _)| page).collect(), searches)
+}
+
 /// The titles that get a place.
 fn kept(web: &Web, question: &str) -> Vec<String> {
     let rules = rules(question, ClaimFamily::GenericManual);
-    let (found, _) = search(web, &Topic::new(&rules), question, false);
+    let (found, _) = find(web, &Topic::new(&rules), question, false);
     found.into_iter().filter_map(|page| page.title).collect()
 }
 
@@ -244,7 +255,7 @@ fn copies_take_no_place_whatever_their_number_and_order() {
             let rules = rules(asked, ClaimFamily::GenericManual);
             let rules = RuleParse { template_detected: template, official_domains: sites, ..rules };
             let web = Web { news: all.clone(), all: all.clone() };
-            assert_eq!(search(&web, &Topic::new(&rules), asked, false).0.len(), wanted.len(), "{template}");
+            assert_eq!(find(&web, &Topic::new(&rules), asked, false).0.len(), wanted.len(), "{template}");
         }
     }
 }
@@ -277,7 +288,7 @@ fn most_places_belong_to_the_news() {
             .map(|at| page(&format!("site{at}.org/a"), &format!("Republicans win house, {at}")))
             .collect(),
     };
-    let (found, _) = search(&web, &Topic::new(&rules), HOUSE, false);
+    let (found, _) = find(&web, &Topic::new(&rules), HOUSE, false);
     let news = found.iter().filter(|page| page.url.contains("news")).count();
     assert_eq!((news, found.len()), (3, 6));
 }
@@ -309,9 +320,9 @@ fn news_is_ranked_by_its_subject_and_its_age() {
     let rules = rules("Will NVDA close above $200?", ClaimFamily::GenericManual);
     let mut topic = Topic::new(&rules);
     let web = Web { news: vec![page("a.org/a", "Nvidia shares rise")], all: vec![] };
-    assert_eq!(search(&web, &topic, &rules.question_text, false).0.len(), 0);
+    assert_eq!(find(&web, &topic, &rules.question_text, false).0.len(), 0);
     topic.query = "Nvidia shares price".into();
-    assert_eq!(search(&web, &topic, &rules.question_text, false).0.len(), 1);
+    assert_eq!(find(&web, &topic, &rules.question_text, false).0.len(), 1);
 }
 
 #[test]
@@ -334,7 +345,7 @@ fn a_search_notes_what_it_found() {
     let rules = rules(CEASEFIRE, ClaimFamily::GenericManual);
     let copy = page("www.alphio.ai/a", "US-Iran effective ceasefire continues through...?");
     let web = Web { news: vec![copy.clone(), page("a.org/a", "Iran truce holds")], all: vec![copy] };
-    let (_, searches) = search(&web, &Topic::new(&rules), CEASEFIRE, false);
+    let (_, searches) = find(&web, &Topic::new(&rules), CEASEFIRE, false);
     let seen: Vec<_> = searches.iter().map(Searched::event).map(|e| (e.result_mode, e.detail)).collect();
     let query = "US Iran effective ceasefire continues";
     let detail = |topic, found, kept| {
@@ -347,7 +358,7 @@ fn a_search_notes_what_it_found() {
     assert_eq!(seen, [(Model, detail("news", 2, 1)), (Model, detail("general", 1, 0))]);
 
     let modes = |client: &FakeSearch| {
-        let (found, searches) = search(client, &Topic::new(&rules), CEASEFIRE, false);
+        let (found, searches) = find(client, &Topic::new(&rules), CEASEFIRE, false);
         assert_eq!(found, []);
         searches.iter().map(|one| (one.event().result_mode, one.error)).collect::<Vec<_>>()
     };
@@ -368,7 +379,7 @@ fn paywalled_results_leave_room_for_others() {
         .collect();
     results.push(page("news.org/a", "Iran truce holds"));
     let client = FakeSearch { results, is_down: false };
-    let count = |with_premium| search(&client, &Topic::new(&rules), CEASEFIRE, with_premium).0.len();
+    let count = |with_premium| find(&client, &Topic::new(&rules), CEASEFIRE, with_premium).0.len();
     assert_eq!((count(false), count(true)), (1, 5));
 }
 
@@ -389,4 +400,103 @@ fn a_page_about_the_case_beats_one_that_only_names_a_party() {
     );
     let topic = Topic::new(&rules);
     assert!(search_relevance(&topic, &relevant) > search_relevance(&topic, &other));
+}
+
+/// Web pages that say when they were published. Counts how many are read.
+struct Dated {
+    now: DateTime<Utc>,
+    days: Vec<(&'static str, i64)>,
+    read: Mutex<Vec<String>>,
+}
+
+impl PageReader for Dated {
+    fn read(&self, url: &str) -> Option<WebPage> {
+        self.read.lock().unwrap().push(url.into());
+        let days = self.days.iter().find(|(host, _)| url.contains(host)).map(|(_, days)| *days);
+        let published_at = days.map(|days| self.now - TimeDelta::days(days));
+        Some(WebPage { text: Some(format!("Text of {url}")), published_at })
+    }
+}
+
+/// The search service says that every story is from today.
+fn of_today(host: &str, title: &str) -> SearchSource {
+    SearchSource { published_at: Some(py::now()), ..page(&format!("{host}/a"), title) }
+}
+
+#[test]
+fn the_date_on_the_page_decides_about_its_place() {
+    // Stories of the same moment keep their order.
+    ib_core::testing::stop_clock(py::now());
+    let rules = rules(CEASEFIRE, ClaimFamily::GenericManual);
+    // The old stories fit the search best and come first.
+    let old = ["old1.org", "old2.org", "old3.org", "old4.org"];
+    let mut news: Vec<_> =
+        old.iter().map(|host| of_today(host, &format!("US Iran effective ceasefire over, {host}"))).collect();
+    let new = ["new1.org", "new2.org", "new3.org"];
+    news.extend(new.iter().map(|host| of_today(host, &format!("Iran talks resume, {host}"))));
+    news.push(of_today("undated.org", "Iran talks continue"));
+    let all =
+        (0..4).map(|at| page(&format!("site{at}.org/a"), &format!("US Iran effective ceasefire, part {at}")));
+    let web = Web { news, all: all.collect() };
+    let pages = Dated {
+        now: py::now(),
+        days: old.map(|host| (host, 174)).into_iter().chain(new.map(|host| (host, 1))).collect(),
+        read: Mutex::default(),
+    };
+    let topic = Topic::new(&rules);
+    let hosts = |kept: &[(SearchSource, Option<WebPage>)]| -> Vec<String> {
+        kept.iter().map(|(page, _)| page.domain.clone().unwrap()).collect()
+    };
+    let (kept, searches) = search(&web, Some(&pages), &topic, CEASEFIRE, false).unwrap();
+    assert_eq!(hosts(&kept)[..4], ["undated.org", "new1.org", "new2.org", "new3.org"]);
+    assert!(hosts(&kept)[4..].iter().all(|host| host.starts_with("site")), "{:?}", hosts(&kept));
+    assert_eq!(searches.iter().map(|one| one.kept).collect::<Vec<_>>(), [4, 2]);
+    // Two pages are read for each place, each of them once, and their text is handed on.
+    let mut read = pages.read.into_inner().unwrap();
+    read.sort();
+    read.dedup();
+    assert_eq!(read.len(), 12);
+    assert_eq!(kept[0].1.as_ref().unwrap().text.as_deref(), Some("Text of https://undated.org/a"));
+
+    // The source keeps both dates, and the models learn which one is only from the search.
+    let details =
+        |at: usize| (&kept[at].0.metadata_json["date_from"], &kept[at].0.metadata_json["search_date"]);
+    let today = json!(py::isoformat(web.news[7].published_at.unwrap()));
+    assert_eq!((details(0).0, details(1).0), (&json!("search"), &json!("page")));
+    assert!(details(1).1.is_string() && details(0).1 == &today);
+    assert!(kept[1].0.published_at < kept[0].0.published_at);
+
+    // Without the pages the old stories win, as they did.
+    let (kept, _) = search(&web, None, &topic, CEASEFIRE, false).unwrap();
+    assert!(hosts(&kept)[..4].iter().all(|host| host.starts_with("old")), "{:?}", hosts(&kept));
+}
+
+#[test]
+fn an_old_page_of_the_general_search_gives_way_to_a_new_one() {
+    let aged = |host: &str, title: &str, days| SearchSource {
+        published_at: Some(py::now() - TimeDelta::days(days)),
+        ..page(&format!("{host}/a"), title)
+    };
+    let all = vec![
+        aged("a.org", "Bitcoin dip: what happened", 700),
+        aged("b.org", "Bitcoin dip: what now", 3),
+        page("c.org/a", "Bitcoin dip: no date"),
+    ];
+    assert_eq!(
+        kept(&Web { news: vec![], all }, BITCOIN),
+        ["Bitcoin dip: no date", "Bitcoin dip: what now", "Bitcoin dip: what happened"]
+    );
+}
+
+#[test]
+fn a_dot_after_the_host_does_not_make_another_site() {
+    let bls = |at: usize| {
+        let host = if at == 0 { "www.bls.gov." } else { "www.bls.gov" };
+        page(&format!("{host}/{at}"), &format!("Inflation rate in December, table {at}"))
+    };
+    let other = |at| page(&format!("news{at}.org/a"), &format!("Inflation rate for December, part {at}"));
+    let web =
+        Web { news: (0..3).map(other).collect(), all: (0..3).map(bls).chain((3..6).map(other)).collect() };
+    let found = kept(&web, "Will the inflation rate for December be 3.4% or higher?");
+    assert_eq!(found.iter().filter(|title| title.contains("table")).count(), 2, "{found:?}");
 }

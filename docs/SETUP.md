@@ -88,7 +88,7 @@ Tavily and OpenAI do most of the work. xAI and FRED are optional. Keys belong in
 
 ## Costs
 
-One analysis makes about a hundred model calls and costs around $0.50 with the default models. The report shows its own estimate. Running an analysis again costs the same again, except for replies that are still saved.
+One analysis makes about a hundred model calls and costs around $0.60 with the default models. Seven real ones cost between $0.41 and $0.69. The report shows its own estimate. Running an analysis again costs the same again, except for replies that are still saved.
 
 - **Limits.** An analysis stops at 200 model calls, 500,000 tokens, $5 or 10 minutes, whichever comes first. [`settings.env.example`](../settings.env.example) shows how to change that. Up to six calls run at once, so the last few can pass a limit. Set a spending limit with each provider too.
 - **Estimates.** They use the token rates in the settings file. When you change `OPENAI_MODEL`, change its three rates too. The model must support reasoning effort. Search charges are not included.

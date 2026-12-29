@@ -4,6 +4,7 @@ Return only JSON matching the schema.
 Judge only the supplied fact, quote, and source metadata.
 Use "supported", "ambiguous", or "rejected".
 Do not add new claims.
+A date in the fact is supported when it follows from the text together with source_published, for example "yesterday".
 
 Verification context:
 {{context}}

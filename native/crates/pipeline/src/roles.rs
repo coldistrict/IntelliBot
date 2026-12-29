@@ -10,27 +10,33 @@ use ib_core::{Result, scoring};
 
 use crate::Run;
 use crate::cues;
+use crate::facts::{event_day, published};
 use crate::text::{has_any, has_phrase, pattern};
 use crate::topic::{Topic, concerns_scope_only, defers_merits, injunction_granted};
 
 impl Run<'_> {
     pub fn classify_role(&self, topic: &Topic, source: &Source, fact: &FactClaim) -> Result<EvidenceRole> {
         let rules = topic.rules;
-        let context = [
+        let mut context = vec![
             format!("question: {}", rules.question_text),
             format!("claim_family: {}", rules.claim_family),
             format!("yes_condition: {}", rules.yes_condition),
             format!("no_condition: {}", rules.no_condition),
+        ];
+        context.extend(topic.dates());
+        context.extend([
             format!("source_kind: {}", source.source_kind),
             format!("source_tier: {}", source.source_tier),
+            published(source),
             format!("fact: {}", fact.normalized_fact),
             format!("quote: {}", fact.exact_quote),
+            format!("event_date: {}", event_day(fact)),
             format!("verification: {}", fact.verifier_status),
-        ];
-        let prompt = crate::fill(include_str!("../prompts/evidence_role_v1.txt"), &context);
+        ]);
+        let prompt = crate::fill(include_str!("../prompts/evidence_role_v2.txt"), &context);
         let call = ModelCall::new::<EvidenceRoleDraft>(
             "evidence_role",
-            "evidence_role_v1",
+            "evidence_role_v2",
             "Return JSON only.",
             &prompt,
         );
@@ -68,11 +74,12 @@ fn is_opinion(fact: &FactClaim) -> bool {
     matches!(fact.claim_type, ClaimType::Opinion | ClaimType::Forecast)
 }
 
-fn is_directional(role: EvidenceRole) -> bool {
+/// Whether the role is for proof, which settles the question or a part of it.
+pub fn is_directional(role: EvidenceRole) -> bool {
     matches!(role, EvidenceRole::Outcome | EvidenceRole::DirectSupport | EvidenceRole::DirectContradiction)
 }
 
-fn direct_role(stance: Stance) -> Option<EvidenceRole> {
+pub fn direct_role(stance: Stance) -> Option<EvidenceRole> {
     match stance {
         Stance::Yes => Some(EvidenceRole::DirectSupport),
         Stance::No => Some(EvidenceRole::DirectContradiction),
@@ -196,21 +203,28 @@ fn corrected_generic_role(
     if conflicts { EvidenceRole::Background } else { proposed }
 }
 
-/// The role that the model judges agreed on, after the rules that always apply.
+/// The role of a fact that never counts, whatever the model judges think of it.
+pub fn context_role(topic: &Topic, source: &Source, fact: &FactClaim) -> Option<EvidenceRole> {
+    let text = fact.normalized_fact.to_lowercase();
+    let is_legal = topic.rules.claim_family == ClaimFamily::LegalCase;
+    role_from_source(source, fact)
+        .or_else(|| is_appointment_history(topic, &text).then_some(EvidenceRole::Background))
+        .or_else(|| timing_or_procedural(&text).filter(|_| is_legal))
+}
+
+/// The role that the model judges agreed on. A plan, a formal step or an event from before the period
+/// of the question is no proof. It can still make one side more likely.
 pub fn guarded_role(
     topic: &Topic,
     source: &Source,
     fact: &FactClaim,
     proposed: EvidenceRole,
 ) -> EvidenceRole {
-    if let Some(role) = role_from_source(source, fact) {
-        return role;
-    }
-    let text = fact.normalized_fact.to_lowercase();
-    if is_appointment_history(topic, &text) {
-        return EvidenceRole::Background;
-    }
-    timing_or_procedural(&text).unwrap_or(proposed)
+    let is_open = || {
+        timing_or_procedural(&fact.normalized_fact.to_lowercase()).is_some()
+            || topic.is_too_early(source, fact)
+    };
+    if is_directional(proposed) && is_open() { EvidenceRole::Background } else { proposed }
 }
 
 /// An earlier job of the same person says little about the appointment in question.

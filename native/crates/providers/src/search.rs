@@ -83,7 +83,8 @@ fn published(text: &str) -> Option<DateTime<Utc>> {
 
 fn host(url: &str) -> String {
     let host = if url.contains("://") { url.split('/').nth(2).unwrap_or_default() } else { url };
-    host.to_lowercase()
+    // "www.bls.gov." is the same site as "www.bls.gov".
+    host.trim_end_matches('.').to_lowercase()
 }
 
 /// Sites that show prediction markets, betting odds or their own forecasts of the same questions.

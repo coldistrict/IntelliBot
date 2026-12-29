@@ -28,7 +28,9 @@ use std::sync::Arc;
 use ib_core::drafts::Draft;
 use ib_core::enums::{Mode, RequestStatus};
 use ib_core::ledger::{RunContext, record_fallback};
-use ib_core::ports::{MarketSource, ModelCall, ModelClient, PageReader, RetrievalLane, SearchClient};
+use ib_core::ports::{
+    MarketSource, ModelCall, ModelClient, PageReader, RetrievalLane, SearchClient, WebPage,
+};
 use ib_core::rows::{
     AnalysisRequest, FactClaim, Factor, Market, Passage, RuleParse, SocialIntelSummary, Source,
 };
@@ -59,6 +61,8 @@ struct Run<'a> {
 /// A saved source with the parts that facts are read from.
 struct Evidence {
     source: Source,
+    /// What its page says, when the search has already read it.
+    page: Option<WebPage>,
     possible_facts: Vec<String>,
     passages: Vec<Passage>,
 }
@@ -125,9 +129,9 @@ impl Processor {
         );
         run.save(request)?;
 
-        let market = run.resolve_market(request)?;
+        let (market, opened) = run.resolve_market(request)?;
         let market = market.as_ref();
-        let (rules, query) = run.parse_rules(request, market)?;
+        let (rules, query) = run.parse_rules(request, market, opened)?;
         let analysis = run.create_analysis(request, market, &rules)?;
         let mut topic = Topic::new(&rules);
         topic.query = query;

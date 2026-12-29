@@ -16,7 +16,8 @@ struct ForecastCard: View {
                     Figure(label: "Difference from market", note: missing) { EmptyView() }
                 }
             }
-            if let run, run.pHat != nil || run.pLow != nil { ForecastScale(run: run) }
+            // Without a forecast the blind read is the only number that the model gives.
+            if let run, run.pHat ?? run.pLow ?? run.blindPHat != nil { ForecastScale(run: run) }
             Divider()
             Columns(minimum: 170) {
                 Figure("Recommendation", report.recommendationHeadline, note: report.recommendationNote)

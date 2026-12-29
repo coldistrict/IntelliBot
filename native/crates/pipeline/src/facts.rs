@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use chrono::Datelike;
 use ib_core::drafts::{ExtractedFactDraft, FactExtractionResult, VerifiedFactDraft};
 use ib_core::enums::*;
 use ib_core::ports::ModelCall;
@@ -68,7 +69,7 @@ impl Run<'_> {
                 exact_quote: draft.exact_quote,
                 claim_type: draft.claim_type,
                 directness: draft.directness,
-                event_date: None,
+                event_date: draft.event_date,
                 extracted_timestamp: draft.extracted_timestamp,
                 verifier_status: check.verifier_status,
                 verifier_notes: check.verifier_notes,
@@ -129,18 +130,20 @@ impl Run<'_> {
     fn extract(&self, topic: &Topic, item: &Evidence) -> Result<Vec<ExtractedFactDraft>> {
         let source = &item.source;
         let passages = passage_context(item);
-        let context = [
-            format!("question: {}", topic.rules.question_text),
+        let mut context = vec![format!("question: {}", topic.rules.question_text)];
+        context.extend(topic.dates());
+        context.extend([
             format!("source_title: {}", source.title.as_deref().unwrap_or_default()),
             format!("source_kind: {}", source.source_kind),
             format!("source_tier: {}", source.source_tier),
+            published(source),
             format!("source_excerpt: {}", source.excerpt),
             format!("grounded_passages: {passages}"),
-        ];
-        let prompt = crate::fill(include_str!("../prompts/fact_extract_v1.txt"), &context);
+        ]);
+        let prompt = crate::fill(include_str!("../prompts/fact_extract_v2.txt"), &context);
         let call = ModelCall::new::<FactExtractionResult>(
             "fact_extract",
-            "fact_extract_v1",
+            "fact_extract_v2",
             "Return JSON only. Extract up to five facts.",
             &prompt,
         );
@@ -148,6 +151,9 @@ impl Run<'_> {
             self.ask(&*self.processor.openai, &call, py::len(&passages) > 80)?;
         let mut facts = answer.map_or_else(|| fallback_facts(topic, item), |answer| answer.facts);
         facts.truncate(MAX_FACTS_PER_SOURCE);
+        for fact in &mut facts {
+            fact.event_date = fact.event_date.filter(|day| day.year() >= 1900);
+        }
         Ok(facts)
     }
 
@@ -157,13 +163,14 @@ impl Run<'_> {
             format!("question: {}", topic.rules.question_text),
             format!("fact: {}", fact.normalized_fact),
             format!("quote: {}", fact.exact_quote),
+            published(&item.source),
             format!("source_excerpt: {}", item.source.excerpt),
             format!("grounded_passage: {passage}"),
         ];
-        let prompt = crate::fill(include_str!("../prompts/fact_verify_v1.txt"), &context);
+        let prompt = crate::fill(include_str!("../prompts/fact_verify_v2.txt"), &context);
         let call = ModelCall::new::<VerifiedFactDraft>(
             "fact_verify",
-            "fact_verify_v1",
+            "fact_verify_v2",
             "Return JSON only.",
             &prompt,
         );
@@ -171,6 +178,26 @@ impl Run<'_> {
         let answer = self.ask(&*self.processor.openai, &call, worth_asking)?;
         Ok(answer.unwrap_or_else(|| fallback_check(&item.source, fact)))
     }
+}
+
+/// Whether the page itself shows no date.
+pub fn is_from_search(source: &Source) -> bool {
+    source.metadata_json["date_from"] == "search"
+}
+
+/// The day of a source, for the prompts.
+pub fn published(source: &Source) -> String {
+    let day = source.published_at.map(|time| time.date_naive().to_string());
+    let doubt = if is_from_search(source) {
+        " (from the search service, which sometimes gives the day on which it found the page)"
+    } else {
+        ""
+    };
+    format!("source_published: {}{doubt}", day.as_deref().unwrap_or("unknown"))
+}
+
+pub fn event_day(fact: &FactClaim) -> String {
+    fact.event_date.map_or("unknown".into(), |time| time.date_naive().to_string())
 }
 
 /// Cut every list to the same length, so that all of them together keep to the limit.
@@ -270,6 +297,7 @@ pub fn fallback_facts(topic: &Topic, item: &Evidence) -> Vec<ExtractedFactDraft>
             claim_type,
             directness,
             extracted_timestamp: None,
+            event_date: None,
         });
         if facts.len() == MAX_FACTS_PER_SOURCE {
             break;

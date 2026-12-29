@@ -158,7 +158,7 @@ def reply(task: str, prompt: str, model: int) -> dict:
             "question_text": question, "search_query": question, "event": question, "entity_names": [], "action": "happen",
             "claim_family": "official_event", "template_detected": "official_event",
             "yes_condition": market["rules"] if market else question, "no_condition": "Anything else.",
-            "deadline_text": "June 30", "deadline_utc": JUNE_30.isoformat(), "timezone_text": "UTC",
+            "deadline_text": "June 30", "deadline_utc": JUNE_30.isoformat(), "starts_utc": None, "timezone_text": "UTC",
             "resolution_definition": market["rules"] if market else None, "official_resolution_source": None,
             "directional_scoring_policy": {
                 "allowed_roles": ["outcome", "direct_support", "direct_contradiction"],
@@ -171,7 +171,7 @@ def reply(task: str, prompt: str, model: int) -> dict:
     return {
         "FactExtractionResult": {"facts": [] if fact is None else [
             {"normalized_fact": fact, "exact_quote": fact, "claim_type": "fact", "directness": "direct",
-             "extracted_timestamp": None}]},
+             "extracted_timestamp": None, "event_date": None}]},
         "VerifiedFactDraft": {"verifier_status": "supported", "verifier_notes": "The source says so in these words."},
         "EvidenceRoleDraft": {"evidence_role": role},
         "EvidenceAdjudicationDraft": {

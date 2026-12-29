@@ -14,7 +14,7 @@ fn a_search_asks_for_dates_and_reads_each_result() {
         let results = json!([
             result("https://www.wsj.com/a", json!("Tue, 11 Mar 2025 17:00:00 GMT")),
             result("https://www.reuters.com/world", json!("2025-03-11T17:00:00Z")),
-            result("https://home.treasury.gov/x", json!("2025-03-11")),
+            result("https://www.navy.mil./x", json!("2025-03-11")),
             result("https://www.cfr.org/x", json!("last week")),
             {"url": "https://example.com/empty", "content": ""},
             result("https://example.com/sixth", json!(null)),
