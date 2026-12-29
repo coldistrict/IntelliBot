@@ -51,6 +51,17 @@ fn a_search_asks_for_dates_and_reads_each_result() {
 }
 
 #[test]
+fn news_from_everywhere_is_from_the_last_month() {
+    let server = Server::new(|_| (200, json!({"results": []})));
+    let client = Tavily::new(&server.settings(&[]), true);
+    for (domains, topic) in [(vec![], "news"), (vec![], "general"), (vec!["bls.gov".into()], "news")] {
+        client.search("q", 20, &domains, topic).unwrap();
+    }
+    let ranges: Vec<_> = server.asked().iter().map(|asked| asked.body["time_range"].clone()).collect();
+    assert_eq!(ranges, [json!("month"), json!(null), json!(null)]);
+}
+
+#[test]
 fn an_outage_is_an_error_but_a_missing_key_is_no_result() {
     let server = Server::new(|_| (503, json!({})));
     let search = |enabled| Tavily::new(&server.settings(&[]), enabled).search("q", 4, &[], "general");

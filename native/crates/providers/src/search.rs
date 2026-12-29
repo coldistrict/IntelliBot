@@ -37,7 +37,7 @@ impl SearchClient for Tavily {
         topic: &str,
     ) -> Result<Vec<SearchSource>> {
         let Some(key) = &self.key else { return Ok(Vec::new()) };
-        let body = json!({
+        let mut body = json!({
             "query": query,
             "topic": topic,
             "max_results": max_results,
@@ -49,6 +49,10 @@ impl SearchClient for Tavily {
             // weighted by when it was fetched.
             "include_published_date": true,
         });
+        // Without a limit, news about a long story is mostly months old.
+        if topic == "news" && domains.is_empty() {
+            body["time_range"] = "month".into();
+        }
         let found =
             self.http.post(&format!("{}/search", self.base_url), Some(key), &body)?.success()?.json()?;
         let results = found["results"].as_array().into_iter().flatten().take(max_results);

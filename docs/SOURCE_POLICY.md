@@ -2,11 +2,20 @@
 
 A claim or market description defines what has to happen. It cannot serve as its own external confirmation. The app retains context separately from evidence that can move the forecast. Check the underlying source and publication time before relying on a summary.
 
-## Pages that repeat the market
+## How the web is searched
 
-A web search for a market's question mostly finds the market itself, copied by other sites. The [search step](../native/crates/pipeline/src/retrieval.rs) leaves out pages that show a prediction market, betting odds or their own forecast of the same question. It recognizes them by address, title and excerpt. A report that mentions Polymarket or odds in passing stays, and so do official sites, the paywalled publishers and the expert forecasters that the app knows. An unusual page can still slip through, so look at the sources.
+Copies of a market fill the results for its question. The [search step](../native/crates/pipeline/src/search.rs) therefore does not ask in the words of the market. The model that reads the rules also writes a few plain search words, such as "Iran US ceasefire talks". Without a model, the app uses the question without its deadline.
 
-The search asks for more results than it keeps. Unless the question is limited to official sites, or is a legal or election question with searches of its own, one more search looks for recent news.
+Every question gets a search for news of the last month and one for pages of any age. Questions with official sites, court cases and elections have one more. A run reads up to six pages. Four places belong to the news, or three when there is a third search. Reports are ranked by how well they fit the search words and how new they are. Places that one kind leaves free go to the other. One site gets two places as long as others have something.
+
+These pages are left out:
+
+- A page whose title or address is the question again, also with another date or cut off with "...".
+- A title that asks about an exact or open date, such as "by March 31?" or "by...?".
+- A title about odds, betting, a prediction market, Polymarket or Kalshi, unless the question is about that.
+- A page that quotes the rules of a market.
+
+Official sites, the paywalled publishers and the expert forecasters that the app knows are exempt. A report that mentions odds only in its text stays. The rule can lose a real article with such a headline, and a market page with a title of its own can still slip through, so look at the sources. The Activity tab lists each search with its words, the number of pages found, rejected and kept, and the sites that were rejected.
 
 ## How a fact gets weight
 

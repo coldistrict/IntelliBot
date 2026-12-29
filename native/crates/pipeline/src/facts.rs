@@ -15,6 +15,8 @@ use crate::{Evidence, Run, cues};
 
 const PASSAGES_FOR_EXTRACTION: usize = 3;
 const MAX_FACTS_PER_SOURCE: usize = 5;
+/// Each fact costs four model calls. This keeps a run with many sources well below its limit of calls.
+const MAX_FACTS: usize = 30;
 
 impl Run<'_> {
     pub fn collect_facts<'e>(
@@ -30,7 +32,8 @@ impl Run<'_> {
             "Extracting structured claims from the gathered sources.",
         );
         self.save(request)?;
-        let extracted = parallel::map(evidence, |item| self.extract(topic, item))?;
+        let mut extracted = parallel::map(evidence, |item| self.extract(topic, item))?;
+        share_places(&mut extracted);
         let drafts: Vec<(&Evidence, usize, ExtractedFactDraft)> = evidence
             .iter()
             .zip(extracted)
@@ -168,6 +171,13 @@ impl Run<'_> {
         let answer = self.ask(&*self.processor.openai, &call, worth_asking)?;
         Ok(answer.unwrap_or_else(|| fallback_check(&item.source, fact)))
     }
+}
+
+/// Cut every list to the same length, so that all of them together keep to the limit.
+pub fn share_places<T>(lists: &mut [Vec<T>]) {
+    let total = |most: usize| lists.iter().map(|list| list.len().min(most)).sum::<usize>();
+    let most = (1..=MAX_FACTS_PER_SOURCE).rev().find(|most| total(*most) <= MAX_FACTS).unwrap_or(1);
+    lists.iter_mut().for_each(|list| list.truncate(most));
 }
 
 pub fn passage_context(item: &Evidence) -> String {

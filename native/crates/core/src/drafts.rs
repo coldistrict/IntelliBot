@@ -160,6 +160,9 @@ pub struct RuleParseDraft {
     #[serde(deserialize_with = "boolean")]
     pub suitable_for_auto: bool,
     pub template_detected: TemplateKey,
+    /// What a news report would call the event.
+    #[serde(default)]
+    pub search_query: String,
 }
 draft!(RuleParseDraft, |draft| {
     let policy = &draft.directional_scoring_policy;

@@ -10,6 +10,8 @@ use regex::{NoExpand, Regex};
 use crate::cues;
 
 const MAX_DOCUMENT_CHARS: usize = 18_000;
+/// The months and their short forms, for patterns.
+pub const MONTHS: &str = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
 
 /// A pattern whose `\s` also matches four old control characters, as in Python.
 pub fn regex(pattern: &str) -> Regex {

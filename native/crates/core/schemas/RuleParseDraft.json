@@ -199,6 +199,10 @@
   },
   "template_detected": {
    "$ref": "#/$defs/TemplateKey"
+  },
+  "search_query": {
+   "title": "Search Query",
+   "type": "string"
   }
  },
  "required": [

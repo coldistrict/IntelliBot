@@ -8,7 +8,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use crate::cues;
-use crate::questions::is_political;
+use crate::questions::{is_political, news_subject};
 use crate::text::{Terms, count, expand, expand_lower, has_any, has_phrase, pattern, shared, terms};
 
 /// The question of a run, prepared for comparison with many texts.
@@ -19,6 +19,8 @@ pub struct Topic<'a> {
     pub no: Terms,
     pub entities: Vec<String>,
     pub action: String,
+    /// What a news report would call the event, for the web search.
+    pub query: String,
     /// The question and its YES condition in lower case.
     context: String,
 }
@@ -45,6 +47,7 @@ impl<'a> Topic<'a> {
             no: terms(&expand(&rules.no_condition)),
             entities: strings(&rules.entity_names).map(expand_lower).collect(),
             action: rules.action.to_lowercase(),
+            query: news_subject(&rules.question_text),
             context: format!("{} {}", rules.question_text, rules.yes_condition).to_lowercase(),
             rules,
         }

@@ -1,8 +1,9 @@
-//! Tests with a fake outside world. `evidence` and `estimates` need no database.
+//! Tests with a fake outside world. `evidence`, `estimates` and `search` need no database.
 
 mod estimates;
 mod evidence;
 mod runs;
+mod search;
 
 use std::sync::{Arc, Mutex};
 
@@ -17,6 +18,7 @@ use serde_json::{Value, json};
 
 use crate::questions::{detect_action, detect_template, entity_names, scoring_policy};
 use crate::retrieval::blank_source;
+use crate::text::domain;
 use crate::{Evidence, Processor, questions};
 
 type Answer = dyn Fn(&ModelCall) -> Result<Value> + Send + Sync;

@@ -70,7 +70,8 @@ impl<'a> ModelCall<'a> {
 }
 
 pub trait SearchClient: Send + Sync {
-    /// No key means no results. A provider failure is an error.
+    /// No key means no results. A provider failure is an error. The topic `news` without domains
+    /// means reports of the last month.
     fn search(
         &self,
         query: &str,

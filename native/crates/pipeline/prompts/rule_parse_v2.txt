@@ -21,6 +21,9 @@ Focus on:
 - clarity score and resolution risk
 - the best template choice
 - whether this is suitable for auto mode
+- search_query: the words for a news search about the event
+
+Write search_query as three to eight words that a news report about the event would contain. Name the people, countries, companies or teams and what is happening. Do not copy the wording of the market. Leave out its deadline and words such as market, odds, resolve, effective or qualifying. Keep a date only when it says which event is meant, such as a match or a meeting. For example, "US x Iran effective ceasefire continues through March 31, 2027?" becomes "Iran US ceasefire strikes talks", and "Will Arsenal FC win on 2027-02-14?" becomes "Arsenal match 14 February 2027 team news".
 
 For election, impeachment, chamber-control, or other political forecast questions, prefer the narrative_manual template. Reputable polls, forecast models, election analysts, and data journalism may score as bounded commentary or direct support/contradiction when they directly bear on the parsed YES/NO conditions.
 

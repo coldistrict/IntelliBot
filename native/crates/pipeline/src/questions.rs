@@ -5,7 +5,7 @@ use ib_core::enums::{ClaimFamily, EvidenceRole, TemplateKey};
 use ib_core::py;
 
 use crate::cues;
-use crate::text::{has_any, pattern, squash};
+use crate::text::{MONTHS, has_any, pattern, squash};
 
 pub fn detect_template(text: &str) -> TemplateKey {
     let lowered = text.to_lowercase();
@@ -43,11 +43,13 @@ pub fn is_political(text: &str) -> bool {
     has_any(&text.to_lowercase(), cues::POLITICS)
 }
 
-/// The question as a news story would name it: without "Will" and without the deadline.
+/// The question without "Will" and its deadline, for a search when no model wrote better words.
 pub fn news_subject(question: &str) -> String {
     pattern!(
         DEADLINE,
-        r"(?i)\s+(?:by|before|through|until|in|on|after|during)\s+(?:(?:the\s+)?end\s+of\s+)?(?:(?:january|february|march|april|may|june|july|august|september|october|november|december|q[1-4])\b(?:\s+\d{1,2}\b)?(?:,?\s+20\d{2}\b)?|20\d{2}\b)"
+        &format!(
+            r"(?i)\s+(?:at|by|before|through|until|in|on|after|during)\s+(?:(?:the\s+)?end\s+of\s+)?(?:(?:{MONTHS}|q[1-4])\b(?:\s+\d{{1,2}}\b)?(?:,?\s+20\d{{2}}\b)?|20\d{{2}}(?:-\d{{2}}-\d{{2}})?\b)"
+        )
     );
     // Polymarket writes "US x Iran" for two sides.
     let subject = DEADLINE.replace_all(question.trim_end_matches('?'), "").replace(" x ", " ");

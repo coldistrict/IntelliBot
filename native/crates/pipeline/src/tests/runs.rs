@@ -4,10 +4,12 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use ib_core::drafts::RuleParseDraft;
 use ib_core::ledger::{self, ModelCallRecord};
 use ib_core::{Session, progress};
 
 use super::*;
+use crate::rules::fallback_rules;
 
 const CLAIM: &str = "Will the Federal Reserve cut interest rates by June 2038?";
 
@@ -139,6 +141,42 @@ fn a_broken_data_feed_is_noted_and_does_not_stop_the_run() {
     let lane = events.iter().find(|event| event.provider.as_deref() == Some("fred")).unwrap();
     assert_eq!(lane.result_mode, ExecutionResultMode::Failed);
     assert_eq!(lane.error_class.as_deref(), Some("ValueError"));
+}
+
+#[test]
+fn web_searches_use_the_words_of_the_model_and_are_noted() {
+    let db = TestDb::new();
+    let run = |query: &'static str, search: Arc<FakeSearch>| {
+        let id = add_request(&db, CLAIM, |_| {});
+        let draft = RuleParseDraft { search_query: query.into(), ..fallback_rules(&request(&db, id), None) };
+        let draft = serde_json::to_value(draft).unwrap();
+        let openai = FakeModel::new(move |call| match call.task_name {
+            "rule_parse" => Ok(draft.clone()),
+            _ => Err(Error::provider("ConnectError", "provider down")),
+        });
+        let openai = Arc::new(FakeModel { samples: Some(Ok(vec![0.5; 5])), ..openai });
+        Processor { openai, search, ..offline(&db) }.process_request(id);
+        let mut events = events(&db, id);
+        events.retain(|event| event.event_kind == "web_search");
+        (events, finished(&db, id).quality_reasons.to_string())
+    };
+    // News, official sites and everything else.
+    let (found, reasons) = run(" Fed rate cut 2038 ", statements(2));
+    assert_eq!(found.len(), 3);
+    for event in &found {
+        assert_eq!((&*event.stage_key, event.provider.as_deref()), ("retrieval", Some("tavily")));
+        assert_eq!((event.result_mode, event.prompt_tokens), (ExecutionResultMode::Model, 0));
+        assert_eq!(
+            (&event.detail_json["query"], &event.detail_json["found"]),
+            (&json!("Fed rate cut 2038"), &json!(2))
+        );
+    }
+    assert!(!reasons.contains("web_search"));
+
+    let (found, reasons) = run("", Arc::new(FakeSearch { is_down: true, ..FakeSearch::default() }));
+    assert!(found.iter().all(|event| event.detail_json["query"] == "the Federal Reserve cut interest rates"));
+    assert!(found.iter().all(|event| event.error_class.as_deref() == Some("ReadTimeout")));
+    assert!(reasons.contains("web_search"), "a search that failed is a step that failed: {reasons}");
 }
 
 #[test]

@@ -1,26 +1,19 @@
 //! Gathers the sources: the question itself, the market's rules, X, web search and data feeds.
 
-use std::collections::HashMap;
-
 use ib_core::drafts::SearchSource;
 use ib_core::enums::*;
 use ib_core::ledger::{self, Event};
-use ib_core::ports::SearchClient;
 use ib_core::rows::{AnalysisRequest, AnalysisRun, Market, SocialIntelSummary, Source};
-use ib_core::{Result, log, progress, py};
+use ib_core::{Result, progress, py};
 use serde_json::{Value, json};
 
 use crate::market::is_set;
-use crate::questions::{is_political, legal_parties, news_subject};
-use crate::text::{domain, expand, has_any, normalize, pattern, shared, terms};
-use crate::topic::{Topic, strings};
-use crate::{Evidence, Run, cues};
+use crate::text::domain;
+use crate::topic::Topic;
+use crate::{Evidence, Run};
 
-const SEARCH_LIMIT: usize = 4;
-const WIDE_SEARCH_LIMIT: usize = 6;
-/// Asked for on top of each limit, to replace the pages that only repeat a market.
-const SPARE_RESULTS: usize = 10;
-const MAX_SOURCES: usize = 12;
+/// Room for the claim, its market, six posts from X, six web pages and a data feed.
+const MAX_SOURCES: usize = 15;
 
 impl Evidence {
     pub fn new(source: Source) -> Self {
@@ -110,7 +103,7 @@ impl Run<'_> {
 
         let asked = market.map_or(&topic.rules.question_text, |market| &market.title);
         let with_premium = is_set(&request.input_payload["include_premium"]);
-        let found = search(&*self.processor.search, topic, asked, with_premium);
+        let found = self.search_web(topic, asked, with_premium)?;
         let mut results: Vec<_> = found.into_iter().map(|result| ("tavily".to_string(), result)).collect();
         if topic.rules.template_detected == TemplateKey::MacroPolicy {
             self.read_lanes(topic, &mut results)?;
@@ -193,149 +186,4 @@ fn retrieval_note(evidence: &[Evidence]) -> String {
         count(&[SourceKind::LiveSocial, SourceKind::ManualSocial]),
         evidence.iter().map(|item| item.passages.len()).sum::<usize>()
     )
-}
-
-#[derive(Debug, PartialEq)]
-pub struct SearchRequest {
-    pub query: String,
-    pub max_results: usize,
-    pub domains: Vec<String>,
-    pub topic: &'static str,
-}
-
-/// The best search results. A search that fails is skipped. `asked` is the question in the words
-/// of its market, which copies of the market repeat.
-pub fn search(
-    client: &dyn SearchClient,
-    topic: &Topic,
-    asked: &str,
-    with_premium: bool,
-) -> Vec<SearchSource> {
-    let is_kept = |result: &SearchSource| {
-        (with_premium || result.source_tier != SourceTier::PremiumNews) && !repeats_market(asked, result)
-    };
-    let mut found: Vec<(f64, SearchSource)> = Vec::new();
-    let mut places: HashMap<String, usize> = HashMap::new();
-    for request in search_requests(topic) {
-        let limit = request.max_results + SPARE_RESULTS;
-        let results = client.search(&request.query, limit, &request.domains, request.topic);
-        let results = results.unwrap_or_else(|error| {
-            log(format!("Skipped a web search after an error ({}).", error.class()));
-            Vec::new()
-        });
-        let results = results.into_iter().filter(is_kept);
-        for result in results.take(request.max_results) {
-            let score = search_relevance(topic, &result);
-            match places.get(&result.url) {
-                Some(&place) if score > found[place].0 => found[place] = (score, result),
-                Some(_) => {}
-                None => {
-                    places.insert(result.url.clone(), found.len());
-                    found.push((score, result));
-                }
-            }
-        }
-    }
-    let is_other = |result: &SearchSource| {
-        !matches!(result.source_tier, SourceTier::OfficialPrimary | SourceTier::OfficialStatement)
-    };
-    found.sort_by(|(a_score, a), (b_score, b)| {
-        b_score
-            .total_cmp(a_score)
-            .then_with(|| (is_other(a), a.is_paywalled).cmp(&(is_other(b), b.is_paywalled)))
-    });
-    found.truncate(SEARCH_LIMIT);
-    found.into_iter().map(|(_, result)| result).collect()
-}
-
-pub fn search_requests(topic: &Topic) -> Vec<SearchRequest> {
-    let rules = topic.rules;
-    let question = rules.question_text.trim_end_matches('?');
-    let official = || strings(&rules.official_domains).take(4).map(str::to_string).collect();
-    let request =
-        |query: String, max_results, domains, topic| SearchRequest { query, max_results, domains, topic };
-    if rules.template_detected == TemplateKey::LegalCase {
-        let subject = match legal_parties(&rules.question_text) {
-            Some((plaintiff, defendant)) => format!("{} {}", expand(&plaintiff), expand(&defendant)),
-            None => expand(question),
-        };
-        let query = format!("{subject} {}", cues::LEGAL_SEARCH_HINTS.join(" "));
-        return vec![
-            request(query.clone(), WIDE_SEARCH_LIMIT, vec![], "general"),
-            request(format!("{query} docket order filing"), SEARCH_LIMIT, official(), "general"),
-        ];
-    }
-    if is_political(&rules.question_text) {
-        let forecasts =
-            format!("{question} forecast polls generic ballot Cook Political Report Inside Elections Sabato");
-        let latest = format!("{question} latest election forecast polling analysis");
-        return vec![
-            request(question.to_string(), SEARCH_LIMIT, vec![], "general"),
-            request(forecasts, WIDE_SEARCH_LIMIT, vec![], "general"),
-            request(latest, SEARCH_LIMIT, vec![], "news"),
-        ];
-    }
-    let (domains, kind) = match rules.template_detected {
-        TemplateKey::MacroPolicy => (official(), "news"),
-        TemplateKey::OfficialEvent => (official(), "general"),
-        _ => (vec![], "general"),
-    };
-    let as_asked = request(rules.question_text.clone(), SEARCH_LIMIT, domains, kind);
-    if !as_asked.domains.is_empty() {
-        return vec![as_asked];
-    }
-    // The words of the question mostly find the market itself. News comes first to win a tie.
-    let latest = format!("{} latest news", news_subject(question));
-    vec![request(latest, WIDE_SEARCH_LIMIT, vec![], "news"), as_asked]
-}
-
-/// A page that shows a prediction market or betting odds, or its own forecast of the same question.
-/// Such a number is no evidence about the event. Publishers with a tier of their own are trusted.
-pub fn repeats_market(asked: &str, result: &SearchSource) -> bool {
-    pattern!(
-        PROBABILITY,
-        r"(?s)\b(?:probability|chances?|likelihood|odds|forecast)\b.{0,40}\d ?%|\d ?% (?:probability|chance|likelihood|yes)\b"
-    );
-    if result.source_tier != SourceTier::ReputableNews {
-        return false;
-    }
-    let title = result.title.as_deref().unwrap_or_default().to_lowercase();
-    let text = format!("{title}\n{}", result.excerpt.to_lowercase());
-    if has_any(&title, cues::MARKET_TITLE) || has_any(&text, cues::MARKET_RULES) {
-        return true;
-    }
-    // A headline rarely is the whole question. If it is, the page must also show a number or a market.
-    plain_words(&title).contains(&plain_words(asked))
-        && (has_any(&text, cues::MARKET_SIGNS) || PROBABILITY.is_match(&text))
-}
-
-/// The words in lower case with a space around each, so that "U.S." equals "US".
-fn plain_words(text: &str) -> String {
-    let text = text.to_lowercase().replace(['.', '\'', '’'], "");
-    let words: Vec<_> = text.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
-    format!(" {} ", words.join(" "))
-}
-
-pub fn search_relevance(topic: &Topic, result: &SearchSource) -> f64 {
-    let text = normalize(&[result.title.as_deref(), Some(&result.excerpt), Some(&result.url)]);
-    let lowered = expand(&text).to_lowercase();
-    let words = terms(&lowered);
-    let mut score = shared(&words, &topic.question) as f64 * 0.35;
-    score += shared(&words, &topic.yes) as f64 * 0.2;
-    score += shared(&words, &topic.no) as f64 * 0.2;
-    if !topic.action.is_empty() && lowered.contains(&topic.action) {
-        score += 0.35;
-    }
-    for _ in topic.entities.iter().filter(|entity| !entity.is_empty() && lowered.contains(*entity)) {
-        score += 0.65;
-    }
-    if topic.rules.template_detected == TemplateKey::LegalCase {
-        for _ in cues::LEGAL_SEARCH_HINTS.iter().filter(|hint| lowered.contains(*hint)) {
-            score += 0.12;
-        }
-    }
-    if matches!(result.source_tier, SourceTier::OfficialPrimary | SourceTier::OfficialStatement) {
-        score += 0.1;
-    }
-    py::round(score, 4)
 }

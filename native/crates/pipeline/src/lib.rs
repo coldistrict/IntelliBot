@@ -16,6 +16,7 @@ mod questions;
 mod retrieval;
 mod roles;
 mod rules;
+mod search;
 mod social;
 #[cfg(test)]
 mod tests;
@@ -126,9 +127,10 @@ impl Processor {
 
         let market = run.resolve_market(request)?;
         let market = market.as_ref();
-        let rules = run.parse_rules(request, market)?;
+        let (rules, query) = run.parse_rules(request, market)?;
         let analysis = run.create_analysis(request, market, &rules)?;
-        let topic = Topic::new(&rules);
+        let mut topic = Topic::new(&rules);
+        topic.query = query;
         let (evidence, social) = run.retrieve(request, market, &analysis, &topic)?;
         let mut facts = run.collect_facts(request, &topic, &analysis, &evidence)?;
         run.assign_roles(request, &topic, &mut facts)?;

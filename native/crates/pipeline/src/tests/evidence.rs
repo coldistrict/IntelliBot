@@ -4,10 +4,8 @@ use ib_core::drafts::EvidenceAdjudicationDraft;
 
 use super::*;
 use crate::factors::{combine, fixed_mapping};
-use crate::facts::fallback_facts;
+use crate::facts::{fallback_facts, share_places};
 use crate::passages::{chunks, contamination, document_text};
-use crate::questions::news_subject;
-use crate::retrieval::{repeats_market, search, search_relevance, search_requests};
 use crate::roles::{corrected_role, fallback_role};
 use crate::text::{domain, expand, terms};
 use crate::topic::Topic;
@@ -16,8 +14,6 @@ const RESTART: &str = "Will the war in Iran automatically restart after the ceas
 const MANAGER: &str = "Will Mourinho become the next manager of Real Madrid?";
 const LAWSUIT: &str = "Will Anthropic win its lawsuit against the dod?";
 const ORDER: &str = "Will the supreme court side with Trump EO on birthright citizenship?";
-const CEASEFIRE: &str = "US x Iran effective ceasefire continues through January 8, 2027?";
-const INVASION: &str = "Will the U.S. invade Cuba in 2026?";
 const HOUSE: &str = "Will the republicans win the house in the 2026 midterms?";
 
 /// The final role of a fact and the side it is scored for.
@@ -71,6 +67,19 @@ fn facts_come_from_passages_before_the_search_excerpt() {
     });
     let facts = fallback_facts(&Topic::new(&rules), &item);
     assert!(facts[0].normalized_fact.contains("expect two cuts later this year"));
+}
+
+#[test]
+fn many_sources_share_a_limit_of_facts() {
+    let shared = |lengths: &[usize]| {
+        let mut lists: Vec<_> = lengths.iter().map(|length| vec![(); *length]).collect();
+        share_places(&mut lists);
+        lists.iter().map(Vec::len).collect::<Vec<_>>()
+    };
+    assert_eq!(shared(&[5, 5, 0, 5, 5, 5]), [5, 5, 0, 5, 5, 5]);
+    assert_eq!(shared(&[5, 5, 1, 5, 5, 5, 5, 5]), [4, 4, 1, 4, 4, 4, 4, 4]);
+    assert_eq!(shared(&[5; 14]), [2; 14]);
+    assert_eq!(shared(&[2; 40]), [1; 40]);
 }
 
 #[test]
@@ -346,239 +355,6 @@ fn conditions_name_the_parties_and_the_challenged_order() {
     }
     let (yes, no) = questions::conditions("Is it true?", ClaimFamily::GenericManual);
     assert_eq!((yes.as_str(), no.as_str()), ("YES if it true is true.", "NO if it true is false."));
-}
-
-#[test]
-fn searches_fit_the_kind_of_question() {
-    assert_eq!(detect_template(HOUSE), TemplateKey::NarrativeManual);
-    let politics = rules(HOUSE, ClaimFamily::NarrativeManual);
-    let requests = search_requests(&Topic::new(&politics));
-    assert!(requests.iter().any(|request| request.query.contains("forecast polls")));
-    assert!(requests.iter().any(|request| request.query.contains("latest election forecast")));
-
-    let courts = json!(["supremecourt.gov", "uscourts.gov", "justice.gov"]);
-    let lawsuit = RuleParse { official_domains: courts, ..rules(LAWSUIT, ClaimFamily::LegalCase) };
-    let topic = Topic::new(&lawsuit);
-    let requests = search_requests(&topic);
-    assert_eq!(requests.len(), 2);
-    assert!(requests[0].domains.is_empty());
-    assert!(requests[0].query.to_lowercase().contains("department of defense"));
-    assert!(requests[0].query.contains("injunction"));
-    assert_eq!(requests[1].domains, ["supremecourt.gov", "uscourts.gov", "justice.gov"]);
-
-    let relevant = result(
-        "https://example.com/anthropic-dod",
-        "Anthropic wins preliminary injunction in DOD fight",
-        "A federal judge granted Anthropic's request for a preliminary injunction against the Department of Defense.",
-        SourceTier::ReputableNews,
-    );
-    let other = result(
-        "https://example.com/google",
-        "U.S. and Plaintiff States v. Google LLC",
-        "Google cited an Anthropic amicus brief in a separate antitrust case.",
-        SourceTier::OfficialPrimary,
-    );
-    assert!(search_relevance(&topic, &relevant) > search_relevance(&topic, &other));
-}
-
-#[test]
-fn a_page_found_twice_counts_once_and_a_failed_search_is_skipped() {
-    let rules = rules(HOUSE, ClaimFamily::NarrativeManual);
-    let topic = Topic::new(&rules);
-    let page = |url, title| result(url, title, "", SourceTier::ReputableNews);
-    let results = vec![page("https://a.org", "Weather"), page("https://b.org", "Republicans win the House")];
-    let found = search(&FakeSearch { results, is_down: false }, &topic, HOUSE, false);
-    let urls: Vec<_> = found.iter().map(|result| result.url.as_str()).collect();
-    assert_eq!(urls, ["https://b.org", "https://a.org"]);
-    assert!(search(&FakeSearch { is_down: true, ..FakeSearch::default() }, &topic, HOUSE, false).is_empty());
-}
-
-#[test]
-fn a_question_without_official_sites_also_searches_the_news() {
-    let searches = |question, family, official_domains| {
-        let rules = RuleParse { official_domains, ..rules(question, family) };
-        let requests = search_requests(&Topic::new(&rules));
-        requests.into_iter().map(|r| (r.query, r.max_results, r.topic)).collect::<Vec<_>>()
-    };
-    let none = || json!([]);
-    assert_eq!(
-        searches(CEASEFIRE, ClaimFamily::NarrativeManual, none()),
-        [
-            ("US Iran effective ceasefire continues latest news".into(), 6, "news"),
-            (CEASEFIRE.into(), 4, "general"),
-        ]
-    );
-    // Searches of official sites stay as they were.
-    let event = "Will Apple announce a foldable iPhone by June 2027?";
-    let sites = json!(["sec.gov"]);
-    assert_eq!(searches(event, ClaimFamily::OfficialEvent, sites), [(event.into(), 4, "general")]);
-    let without_sites = searches(event, ClaimFamily::OfficialEvent, none());
-    assert_eq!(without_sites[0], ("Apple announce a foldable iPhone latest news".into(), 6, "news"));
-
-    for (question, subject) in [
-        (INVASION, "the U.S. invade Cuba"),
-        ("Will Messi play in the 2026 World Cup?", "Messi play in the 2026 World Cup"),
-        ("Will Iran strike Israel before the end of March, 2027?", "Iran strike Israel"),
-        ("Will Theresa May return?", "Theresa May return"),
-    ] {
-        assert_eq!(news_subject(question), subject);
-    }
-}
-
-/// What two real runs found: the same sites and titles, with texts written in the style of
-/// those pages.
-fn pages_about_the_market() -> [(&'static str, Vec<SearchSource>); 2] {
-    let page = |url, title, text| result(url, title, text, SourceTier::ReputableNews);
-    let ceasefire = vec![
-        page(
-            "https://wyldmarkets.com/a",
-            "US x Iran effective ceasefire continues through January 8, 2027? — 47% YES · WyldMarkets",
-            "Yes 47% No 53%. Trading volume $1.2M.",
-        ),
-        page(
-            "https://predictioncircle.com/a",
-            "US x Iran Effective Ceasefire Continues Through January 8, 2027",
-            "Event Snapshot. Total Volume $1.2M, 24h Change +2%, Liquidity $80K.",
-        ),
-        page("https://alphio.ai/a", "US-Iran effective ceasefire continues through...?", "January 8: 47%."),
-        page(
-            "https://www.probly.com/a",
-            "US-Iran effective ceasefire continues through...? | PROBLY Prediction Market",
-            "This market will resolve to \"Yes\" if no qualifying strike happens.",
-        ),
-    ];
-    let invasion = vec![
-        page(
-            "https://www.lines.com/a",
-            "Will the U.S. invade Cuba in 2026? Prediction Market Odds | Lines.com",
-            "The market has fallen to 20.5% after a peak in March.",
-        ),
-        page(
-            "https://futuresearch.ai/a",
-            "Will the U.S. invade Cuba in 2026? — FutureSearch",
-            "Probability: 15%. Strongest Arguments for Yes. Key Uncertainties.",
-        ),
-        page(
-            "https://polymarket.com/event/a",
-            "Will the U.S. invade Cuba in 2026? Trading Odds & Predictions",
-            "Yes 6%. $8.9M Vol.",
-        ),
-        page(
-            "https://factually.co/a",
-            "Is the U.S. Planning to Invade Cuba?",
-            "The Pentagon said that no invasion of Cuba is planned. One prediction market gave it a 6% chance.",
-        ),
-    ];
-    [(CEASEFIRE, ceasefire), (INVASION, invasion)]
-}
-
-#[test]
-fn copies_of_the_market_and_other_forecasts_are_no_sources() {
-    let kept = pages_about_the_market().map(|(question, results)| {
-        let rules = rules(question, ClaimFamily::NarrativeManual);
-        let found = search(&FakeSearch { results, is_down: false }, &Topic::new(&rules), question, false);
-        found.into_iter().map(|result| result.url).collect::<Vec<_>>()
-    });
-    assert_eq!(kept, [vec![], vec!["https://factually.co/a".to_string()]]);
-
-    // They also take no place from a real article that the search ranked below them.
-    let [(question, copies), _] = pages_about_the_market();
-    let copies = (0..9).map(|number| {
-        let copy = &copies[number % copies.len()];
-        SearchSource { url: format!("{}{number}", copy.url), ..copy.clone() }
-    });
-    let article =
-        result("https://news.org/a", "Truce holds", "Iran kept to the ceasefire.", SourceTier::ReputableNews);
-    let results = copies.chain([article.clone()]).collect();
-    // The same holds for every template.
-    for (family, template, sites) in [
-        (ClaimFamily::NarrativeManual, TemplateKey::NarrativeManual, json!([])),
-        (ClaimFamily::LegalCase, TemplateKey::LegalCase, json!(["justice.gov"])),
-        (ClaimFamily::MacroPolicy, TemplateKey::MacroPolicy, json!(["bls.gov"])),
-        (ClaimFamily::OfficialEvent, TemplateKey::OfficialEvent, json!(["sec.gov"])),
-    ] {
-        let rules =
-            RuleParse { template_detected: template, official_domains: sites, ..rules(question, family) };
-        let client = FakeSearch { results: Vec::clone(&results), is_down: false };
-        assert_eq!(
-            search(&client, &Topic::new(&rules), question, false),
-            std::slice::from_ref(&article),
-            "{family}"
-        );
-    }
-}
-
-/// Paywalled articles take no place either, unless the user asked for them.
-#[test]
-fn paywalled_results_leave_room_for_others() {
-    let rules = rules(CEASEFIRE, ClaimFamily::NarrativeManual);
-    let page =
-        |host, title, tier| result(&format!("https://{host}/a"), title, "Iran kept the ceasefire.", tier);
-    let mut results: Vec<_> = (0..4)
-        .map(|number| {
-            page(
-                format!("{number}.wsj.com"),
-                "US Iran effective ceasefire continues",
-                SourceTier::PremiumNews,
-            )
-        })
-        .collect();
-    results.push(page("news.org".to_string(), "Truce holds", SourceTier::ReputableNews));
-    let client = FakeSearch { results, is_down: false };
-    let count = |with_premium| {
-        let found = search(&client, &Topic::new(&rules), CEASEFIRE, with_premium);
-        found.iter().filter(|result| result.source_tier == SourceTier::PremiumNews).count()
-    };
-    assert_eq!((count(false), count(true)), (0, 4));
-    assert_eq!(search(&client, &Topic::new(&rules), CEASEFIRE, false).len(), 1);
-}
-
-#[test]
-fn reporting_that_mentions_a_market_stays() {
-    use SourceTier::*;
-    for (asked, title, text, tier) in [
-        (
-            CEASEFIRE,
-            "Iran truce holds as talks resume in Islamabad",
-            "Both sides kept to the ceasefire. Traders on Polymarket put the odds of it lasting at 47%.",
-            ReputableNews,
-        ),
-        (
-            CEASEFIRE,
-            "Prediction markets under fire after bets on the Iran ceasefire",
-            "Trading volume on Polymarket rose to $40M before the strike, a lawmaker said.",
-            ReputableNews,
-        ),
-        // Even a headline that is the whole question may belong to a report.
-        (
-            INVASION,
-            "Will the US invade Cuba in 2026? What we know",
-            "The Pentagon said that no invasion is planned. Troops arrived at Guantanamo Bay.",
-            ReputableNews,
-        ),
-        (
-            INVASION,
-            "Press briefing on Cuba",
-            "The Secretary said that the United States has no plan to invade Cuba.",
-            OfficialPrimary,
-        ),
-        // The political searches ask for these forecasters by name.
-        (
-            HOUSE,
-            "Will the Republicans win the House in the 2026 midterms?",
-            "Our forecast gives Republicans a 41% chance.",
-            ExpertAnalysis,
-        ),
-    ] {
-        assert!(!repeats_market(asked, &result("https://a.org", title, text, tier)), "{title}");
-    }
-    let own_forecast = result(
-        "https://a.org",
-        "Will the Republicans win the House in the 2026 midterms?",
-        "Our forecast gives Republicans a 41% chance.",
-        ReputableNews,
-    );
-    assert!(repeats_market(HOUSE, &own_forecast));
 }
 
 #[test]

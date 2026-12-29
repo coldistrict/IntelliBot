@@ -155,7 +155,7 @@ def reply(task: str, prompt: str, model: int) -> dict:
         (None, "neutral", "weak", "It says nothing about the question.", "It is only background."))
     if task == "RuleParseDraft":
         return {
-            "question_text": question, "event": question, "entity_names": [], "action": "happen",
+            "question_text": question, "search_query": question, "event": question, "entity_names": [], "action": "happen",
             "claim_family": "official_event", "template_detected": "official_event",
             "yes_condition": market["rules"] if market else question, "no_condition": "Anything else.",
             "deadline_text": "June 30", "deadline_utc": JUNE_30.isoformat(), "timezone_text": "UTC",
