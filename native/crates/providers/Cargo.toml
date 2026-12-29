@@ -5,8 +5,13 @@ edition.workspace = true
 
 [dependencies]
 chrono.workspace = true
+html5gum.workspace = true
 ib-core.workspace = true
+percent-encoding.workspace = true
+postgres.workspace = true
+regex.workspace = true
 serde_json.workspace = true
+ureq.workspace = true
 
 [dev-dependencies]
 ib-core = { workspace = true, features = ["testing"] }

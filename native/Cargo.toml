@@ -14,10 +14,12 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 postgres = { version = "0.19", features = ["with-chrono-0_4", "with-serde_json-1"] }
 regex = "1"
 fancy-regex = "0.14"
+html5gum = "0.9"
+percent-encoding = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 sha2 = "0.10"
-ureq = { version = "3", features = ["json"] }
+ureq = { version = "3", features = ["charset", "json"] }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
