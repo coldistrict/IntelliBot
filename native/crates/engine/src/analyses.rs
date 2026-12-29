@@ -75,8 +75,8 @@ impl Analyses {
             updated_at: now,
         };
         request.insert(s)?;
-        s.commit()?;
         self.dispatcher.reserve(request.id);
+        s.commit().inspect_err(|_| self.dispatcher.release(request.id))?;
         self.queued(s, &request)
     }
 

@@ -88,7 +88,7 @@ struct ReportScreen: View {
             Button("Run Again", systemImage: "arrow.clockwise") { asksToRerun = true }
                 .help("Run this analysis again")
                 .disabled(isRerunning || report.value?.isRunning != false)
-            Button("Journal", systemImage: "sidebar.trailing") { if hasRoom { showsJournal.toggle() } else { opensJournal = true } }
+            Button("Journal", systemImage: "sidebar.trailing") { if hasRoom { showsJournal.toggle() } else { opensJournal.toggle() } }
                 .help(hasRoom && showsJournal ? "Hide the decision journal" : "Show the decision journal")
                 .disabled(!hasJournal)
                 .popover(isPresented: $opensJournal) {

@@ -331,3 +331,39 @@ fn a_second_app_is_refused_and_another_program_stops_the_restart() {
     let request = AnalysisRequest::find(&mut s, request.id).unwrap().unwrap();
     assert_eq!(request.status, RequestStatus::Running);
 }
+
+#[test]
+fn an_outage_gives_up_neither_the_lock_nor_the_analyses() {
+    let db = TestDb::new();
+    let url = db.url();
+    let settings = || settings(&[("DATABASE_URL", &url), ("OUTCOME_REFRESH_ENABLED", "false")]);
+    let engine = Engine::open((*settings()).clone()).unwrap();
+    engine.start().unwrap();
+    let count = || engine.call("analyses.active_count", &json!({}));
+    assert_eq!(count().unwrap()["count"], 0);
+
+    // Stopped by the outage, and not one that Rust can research: it fails as soon as it runs.
+    let mut request = add_request(&db, "AUTO_SCAN_TRIGGER", RequestStatus::Running);
+    let mut s = db.database.session().unwrap();
+    request.mode = Mode::Auto;
+    request.update(&mut s, &["mode"]).unwrap();
+    s.execute(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+         WHERE datname = current_database() AND pid <> pg_backend_pid()",
+        &[],
+    )
+    .unwrap();
+    s.commit().unwrap();
+
+    count().unwrap();
+    let second = Engine::open((*settings()).clone()).unwrap();
+    assert!(matches!(second.start(), Err(Error::Unavailable(text)) if text.contains("already open")));
+    for _ in 0..100 {
+        if count().unwrap()["count"] == 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let request = AnalysisRequest::find(&mut s, request.id).unwrap().unwrap();
+    assert_eq!(request.status, RequestStatus::Failed);
+}

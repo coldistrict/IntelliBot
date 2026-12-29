@@ -50,7 +50,7 @@ impl Dispatcher {
         })
     }
 
-    /// Queue every analysis that the last session left unfinished, oldest first, and run them.
+    /// Queue every unfinished analysis that nothing here is running, oldest first, and run them.
     pub fn resume_unfinished(&self) -> Result<Vec<i32>> {
         let mut s = self.database.session()?;
         let unfinished = AnalysisRequest::select(
@@ -59,13 +59,18 @@ impl Dispatcher {
             &[],
         )?;
         let mut ids = Vec::new();
-        for mut request in unfinished {
-            reset_to_queue(&mut request);
-            request.update(&mut s, RESET_COLUMNS)?;
-            ids.push(request.id);
+        let queue = || {
+            for mut request in unfinished.into_iter().filter(|request| self.reserve(request.id)) {
+                ids.push(request.id);
+                reset_to_queue(&mut request);
+                request.update(&mut s, RESET_COLUMNS)?;
+            }
+            s.commit()
+        };
+        if let Err(error) = queue() {
+            ids.iter().for_each(|&id| self.release(id));
+            return Err(error);
         }
-        s.commit()?;
-        ids.retain(|&id| self.reserve(id));
         for &id in &ids {
             self.start(id)?;
         }
