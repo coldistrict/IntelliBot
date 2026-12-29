@@ -3,15 +3,16 @@ import Foundation
 struct Scoreboard: Decodable, Sendable {
     struct Summary: Decodable, Sendable {
         var resolvedRuns: Int
+        var resolvedMarkets: Int
         var pendingRuns: Int
         var unlinkedRuns: Int
-        var scoredRuns: Int
+        var scoredMarkets: Int
         var avgModelBrier: Double?
-        var headToHeadRuns: Int
+        var headToHeadMarkets: Int
         var headToHeadModelBrier: Double?
         var headToHeadMarketBrier: Double?
         var directionCalls: Int
-        var directionHitRate: Double?
+        var directionHits: Int
         var tradeCount: Int
         var tradeWins: Int
         var totalPnl: Double
@@ -20,13 +21,13 @@ struct Scoreboard: Decodable, Sendable {
         var publishedForecasts: Int
         var repeatedForecasts: Int
         var unknownForecasts: Int
-        var userBeforeRuns: Int
+        var userBeforeMarkets: Int
         var avgUserBeforeBrier: Double?
-        var userAfterRuns: Int
-        var avgUserAfterBrier: Double?
-        var blindRuns: Int
+        var userAfterCalls: Int
+        var userAfterHits: Int
+        var blindMarkets: Int
         var avgBlindBrier: Double?
-        var earlierBlindRuns: Int
+        var earlierBlindMarkets: Int
         var avgEarlierBlindBrier: Double?
     }
     struct Bucket: Decodable, Identifiable, Sendable {
@@ -38,7 +39,7 @@ struct Scoreboard: Decodable, Sendable {
     }
     struct Slice: Decodable, Identifiable, Sendable {
         var key: String
-        var resolvedRuns: Int
+        var markets: Int
         var avgModelBrier: Double?
         var directionHitRate: Double?
         var totalPnl: Double
@@ -90,45 +91,55 @@ struct Scoreboard: Decodable, Sendable {
 }
 
 extension Scoreboard.Summary {
-    /// Below this many shared runs, a comparison says nothing.
-    static let runsToJudge = 5
+    /// With fewer markets than this, luck decides which side looks better.
+    static let marketsToJudge = 30
     /// Smaller differences are a tie.
     static let tie = 0.01
 
-    var verdict: String {
+    /// Who was more accurate, and the numbers behind it.
+    var verdict: (title: String, note: String) {
         guard let model = headToHeadModelBrier, let market = headToHeadMarketBrier else {
-            return "Needs resolved runs with a market prior"
+            return ("Too early to tell", "No resolved market has both a forecast and a price yet.")
         }
-        if headToHeadRuns < Self.runsToJudge {
-            return "Too few runs to judge: \(headToHeadRuns) of \(Self.runsToJudge) head-to-head runs"
+        let scores = "Brier score: model \(Format.brier(model)), market \(Format.brier(market))."
+        if headToHeadMarkets < Self.marketsToJudge {
+            return ("Too early to tell", "\(headToHeadMarkets) of the \(Self.marketsToJudge) markets needed. \(scores)")
         }
-        if abs(market - model) < Self.tie { return "Dead even with the market across \(headToHeadRuns) runs" }
-        return market > model ? "Model is beating the market price across \(headToHeadRuns) runs"
-            : "Market price is still more accurate across \(headToHeadRuns) runs"
+        let title = abs(market - model) < Self.tie ? "Even so far" : market > model ? "Model ahead so far" : "Market ahead so far"
+        return (title, "\(headToHeadMarkets) markets. \(scores)")
     }
+
+    /// A percentage of a few calls looks more certain than it is.
+    var hitRate: String {
+        if directionCalls == 0 { return "—" }
+        if directionCalls < Self.marketsToJudge { return "\(directionHits) of \(directionCalls)" }
+        return Format.wholePercent(Double(directionHits) / Double(directionCalls))
+    }
+
+    /// A profit from a few trades gets no color, because it is mostly luck.
+    var profitTone: Tone { tradeCount < Self.marketsToJudge ? .plain : totalPnl > 0 ? .good : totalPnl < 0 ? .bad : .plain }
 
     struct Score: Identifiable {
         enum Who { case model, market, you }
         var label: String
         var who: Who
         var brier: Double?
-        var runs: Int
+        var markets: Int
         var id: String { label }
     }
 
     var scores: [Score] {
         var rows = [
-            Score(label: "Model, all forecasts", who: .model, brier: avgModelBrier, runs: scoredRuns),
-            Score(label: "Model, blind read", who: .model, brier: avgBlindBrier, runs: blindRuns),
+            Score(label: "Model, all forecasts", who: .model, brier: avgModelBrier, markets: scoredMarkets),
+            Score(label: "Model, blind read", who: .model, brier: avgBlindBrier, markets: blindMarkets),
         ]
-        if earlierBlindRuns > 0 {
-            rows.append(Score(label: "Model, earlier blind read", who: .model, brier: avgEarlierBlindBrier, runs: earlierBlindRuns))
+        if earlierBlindMarkets > 0 {
+            rows.append(Score(label: "Model, earlier blind read", who: .model, brier: avgEarlierBlindBrier, markets: earlierBlindMarkets))
         }
         return rows + [
-            Score(label: "Model, head-to-head", who: .model, brier: headToHeadModelBrier, runs: headToHeadRuns),
-            Score(label: "Market, head-to-head", who: .market, brier: headToHeadMarketBrier, runs: headToHeadRuns),
-            Score(label: "You, before research", who: .you, brier: avgUserBeforeBrier, runs: userBeforeRuns),
-            Score(label: "You, after research", who: .you, brier: avgUserAfterBrier, runs: userAfterRuns),
+            Score(label: "Model, head-to-head", who: .model, brier: headToHeadModelBrier, markets: headToHeadMarkets),
+            Score(label: "Market, head-to-head", who: .market, brier: headToHeadMarketBrier, markets: headToHeadMarkets),
+            Score(label: "You, before research", who: .you, brier: avgUserBeforeBrier, markets: userBeforeMarkets),
         ]
     }
 }

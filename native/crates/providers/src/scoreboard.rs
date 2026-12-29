@@ -22,6 +22,7 @@ const MAX_TABLE_ROWS: usize = 200;
 
 /// A forecast whose market has resolved, with its scores.
 struct Resolved {
+    market_id: Option<i32>,
     p_hat: Option<f64>,
     yes: bool,
     template: TemplateKey,
@@ -31,7 +32,7 @@ struct Resolved {
     hit: Option<bool>,
     pnl: Option<f64>,
     user_before: Option<f64>,
-    user_after: Option<f64>,
+    user_after: Option<bool>,
     blind: Option<f64>,
     current_blind: bool,
     json: Value,
@@ -125,8 +126,9 @@ fn score(row: &postgres::Row, title: String, yes: bool) -> Result<Resolved> {
     let journal = |column: &str| row.try_get::<_, Option<Value>>(column).map(Option::unwrap_or_default);
     let user_before = journal("before")?["prior_probability"].as_f64().map(brier);
     let user_after = match journal("after")?["decision"].as_str() {
-        Some("yes") => Some(brier(1.0)),
-        Some("no") => Some(brier(0.0)),
+        // A decision is right or wrong. It is not a forecast of 100%, so it has no Brier score.
+        Some("yes") => Some(yes),
+        Some("no") => Some(!yes),
         _ => None,
     };
     let (model, market) = (p_hat.map(brier), market_mid.map(brier));
@@ -167,10 +169,11 @@ fn score(row: &postgres::Row, title: String, yes: bool) -> Result<Resolved> {
             "is_repeat": row.try_get::<_, bool>("is_repeat")?,
             "quality_state": row.try_get::<_, RunQuality>("quality_state")?,
             "user_before_brier": user_before,
-            "user_after_brier": user_after,
+            "user_after_hit": user_after,
             "blind_brier": blind,
             "blind_prompt_version": blind_version,
         }),
+        market_id: row.try_get("market_id")?,
         p_hat,
         yes,
         template,
@@ -187,54 +190,61 @@ fn score(row: &postgres::Row, title: String, yes: bool) -> Result<Resolved> {
     })
 }
 
+/// Every market counts once, with its first forecast that has the value. Another run on the
+/// same market is not new evidence. The rows come with the newest first.
+fn once<'a, T>(
+    rows: impl IntoIterator<Item = &'a Resolved, IntoIter: DoubleEndedIterator>,
+    value: impl Fn(&Resolved) -> Option<T>,
+) -> Vec<T> {
+    let mut seen = HashSet::new();
+    let first = |row: &'a Resolved| value(row).filter(|_| seen.insert(row.market_id));
+    rows.into_iter().rev().filter_map(first).collect()
+}
+
 fn summary(rows: &[Resolved]) -> Value {
-    let pick = |field: fn(&Resolved) -> Option<f64>| rows.iter().filter_map(field).collect::<Vec<_>>();
-    let model = pick(|row| row.model);
-    let market = pick(|row| row.market);
-    let both: Vec<_> = rows.iter().filter_map(|row| Some((row.model?, row.market?))).collect();
-    let hits: Vec<_> = rows.iter().filter_map(|row| row.hit).collect();
-    let trades = pick(|row| row.pnl);
-    let before = pick(|row| row.user_before);
-    let after = pick(|row| row.user_after);
-    let blind = pick(|row| row.blind.filter(|_| row.current_blind));
-    let earlier_blind = pick(|row| row.blind.filter(|_| !row.current_blind));
+    let model = once(rows, |row| row.model);
+    let both = once(rows, |row| Some((row.model?, row.market?)));
+    let hits = once(rows, |row| row.hit);
+    let trades = once(rows, |row| row.pnl);
+    let before = once(rows, |row| row.user_before);
+    let after = once(rows, |row| row.user_after);
+    let blind = once(rows, |row| row.blind.filter(|_| row.current_blind));
+    let earlier_blind = once(rows, |row| row.blind.filter(|_| !row.current_blind));
     let total_pnl = py::round(py::sum(trades.iter().copied()), 2);
     let roi = py::round(total_pnl / (VIRTUAL_STAKE * trades.len() as f64), 4);
+    let right = |hits: &[bool]| hits.iter().filter(|hit| **hit).count();
     json!({
         "resolved_runs": rows.len(),
-        "scored_runs": model.len(),
+        "resolved_markets": once(rows, |_| Some(())).len(),
+        "scored_markets": model.len(),
         "avg_model_brier": average(&model),
-        "avg_market_brier": average(&market),
-        "head_to_head_runs": both.len(),
+        "head_to_head_markets": both.len(),
         "head_to_head_model_brier": average(&both.iter().map(|(model, _)| *model).collect::<Vec<_>>()),
         "head_to_head_market_brier": average(&both.iter().map(|(_, market)| *market).collect::<Vec<_>>()),
-        "model_beats_market_rate": rate(both.iter().map(|(model, market)| model < market)),
         "direction_calls": hits.len(),
-        "direction_hit_rate": rate(hits.iter().copied()),
+        "direction_hits": right(&hits),
         "trade_count": trades.len(),
         "trade_wins": trades.iter().filter(|pnl| **pnl > 0.0).count(),
         "total_pnl": total_pnl,
         "roi_per_trade": (!trades.is_empty()).then_some(roi),
-        "user_before_runs": before.len(),
+        "user_before_markets": before.len(),
         "avg_user_before_brier": average(&before),
-        "user_after_runs": after.len(),
-        "avg_user_after_brier": average(&after),
-        "blind_runs": blind.len(),
+        "user_after_calls": after.len(),
+        "user_after_hits": right(&after),
+        "blind_markets": blind.len(),
         "avg_blind_brier": average(&blind),
-        "earlier_blind_runs": earlier_blind.len(),
+        "earlier_blind_markets": earlier_blind.len(),
         "avg_earlier_blind_brier": average(&earlier_blind),
     })
 }
 
 fn buckets(rows: &[Resolved]) -> Vec<Value> {
+    let forecasts = once(rows, |row| Some((row.p_hat?, row.yes)));
     let bucket = |&(label, lower, upper): &(&str, f64, f64)| {
         let inside = |p: f64| (lower..upper).contains(&p) || (upper == 1.0 && p == 1.0);
-        let rows: Vec<_> =
-            rows.iter().filter_map(|row| Some((row.p_hat.filter(|p| inside(*p))?, row.yes))).collect();
+        let rows: Vec<_> = forecasts.iter().filter(|(p, _)| inside(*p)).collect();
         json!({
             "label": label,
-            "lower": lower,
-            "upper": upper,
             "count": rows.len(),
             "avg_p_hat": average(&rows.iter().map(|(p, _)| *p).collect::<Vec<_>>()),
             "actual_yes_rate": rate(rows.iter().map(|(_, yes)| *yes)),
@@ -249,14 +259,12 @@ fn slices(rows: &[Resolved], key: fn(&Resolved) -> &'static str) -> Vec<Value> {
         groups.entry(key(row)).or_default().push(row);
     }
     let slice = |(key, rows): (&str, Vec<&Resolved>)| {
-        let trades: Vec<_> = rows.iter().filter_map(|row| row.pnl).collect();
         json!({
             "key": key,
-            "resolved_runs": rows.len(),
-            "avg_model_brier": average(&rows.iter().filter_map(|row| row.model).collect::<Vec<_>>()),
-            "direction_hit_rate": rate(rows.iter().filter_map(|row| row.hit)),
-            "trades": trades.len(),
-            "total_pnl": py::round(py::sum(trades), 2),
+            "markets": once(rows.iter().copied(), |_| Some(())).len(),
+            "avg_model_brier": average(&once(rows.iter().copied(), |row| row.model)),
+            "direction_hit_rate": rate(once(rows.iter().copied(), |row| row.hit).into_iter()),
+            "total_pnl": py::round(py::sum(once(rows.iter().copied(), |row| row.pnl)), 2),
         })
     };
     groups.into_iter().map(slice).collect()

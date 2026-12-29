@@ -91,27 +91,36 @@ import Testing
     private func summary(_ changes: [String: Any]) throws -> Scoreboard.Summary {
         var fields: [String: Any] = ["total_pnl": 0]
         for name in [
-            "resolved_runs", "pending_runs", "unlinked_runs", "scored_runs", "head_to_head_runs", "direction_calls", "trade_count",
-            "trade_wins", "distinct_markets", "published_forecasts", "repeated_forecasts", "unknown_forecasts", "user_before_runs",
-            "user_after_runs", "blind_runs", "earlier_blind_runs",
+            "resolved_runs", "resolved_markets", "pending_runs", "unlinked_runs", "scored_markets", "head_to_head_markets",
+            "direction_calls", "direction_hits", "trade_count", "trade_wins", "distinct_markets", "published_forecasts",
+            "repeated_forecasts", "unknown_forecasts", "user_before_markets", "user_after_calls", "user_after_hits",
+            "blind_markets", "earlier_blind_markets",
         ] { fields[name] = 0 }
         return try Sample.read(fields.merging(changes) { $1 })
     }
 
-    @Test func judgesOnlyWithEnoughRuns() throws {
-        func verdict(_ runs: Int, _ model: Double, _ market: Double) throws -> String {
-            try summary(["head_to_head_runs": runs, "head_to_head_model_brier": model, "head_to_head_market_brier": market]).verdict
+    @Test func judgesOnlyWithEnoughMarkets() throws {
+        func verdict(_ markets: Int, _ model: Double, _ market: Double) throws -> (title: String, note: String) {
+            try summary(["head_to_head_markets": markets, "head_to_head_model_brier": model, "head_to_head_market_brier": market]).verdict
         }
-        #expect(try summary([:]).verdict == "Needs resolved runs with a market prior")
-        #expect(try verdict(4, 0.1, 0.3).hasPrefix("Too few runs"))
-        #expect(try verdict(5, 0.1, 0.3).hasPrefix("Model is beating"))
-        #expect(try verdict(5, 0.3, 0.1).hasPrefix("Market price is still"))
-        #expect(try verdict(5, 0.2, 0.205).hasPrefix("Dead even"))
+        #expect(try summary([:]).verdict.title == "Too early to tell")
+        #expect(try verdict(29, 0.1, 0.3) == ("Too early to tell", "29 of the 30 markets needed. Brier score: model 0.100, market 0.300."))
+        #expect(try verdict(30, 0.1, 0.3).title == "Model ahead so far")
+        #expect(try verdict(30, 0.3, 0.1).title == "Market ahead so far")
+        #expect(try verdict(30, 0.2, 0.205).title == "Even so far")
+    }
+
+    @Test func showsAFewCallsAsACount() throws {
+        #expect(try summary([:]).hitRate == "—")
+        #expect(try summary(["direction_calls": 4, "direction_hits": 3]).hitRate == "3 of 4")
+        #expect(try summary(["direction_calls": 40, "direction_hits": 30]).hitRate == "75%")
+        #expect(try summary(["trade_count": 2, "total_pnl": 150]).profitTone == .plain)
+        #expect(try summary(["trade_count": 30, "total_pnl": -150]).profitTone == .bad)
     }
 
     @Test func showsEarlierBlindReadsOnlyWhenTheyExist() throws {
-        #expect(try summary([:]).scores.count == 6)
-        #expect(try summary(["earlier_blind_runs": 2, "avg_earlier_blind_brier": 0.2]).scores[2].runs == 2)
+        #expect(try summary([:]).scores.count == 5)
+        #expect(try summary(["earlier_blind_markets": 2, "avg_earlier_blind_brier": 0.2]).scores[2].markets == 2)
     }
 
     @Test func describesACheck() throws {
