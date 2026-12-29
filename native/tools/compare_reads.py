@@ -15,19 +15,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
-for name in ("OPENAI", "XAI", "TAVILY", "FRED", "OPENAI_ADMIN", "XAI_MANAGEMENT"):
-    os.environ[f"{name}_API_KEY"] = ""
-
-from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import text  # noqa: E402
-
-from app.db.session import get_session_factory  # noqa: E402
-from app.main import app  # noqa: E402
 
 START = datetime.now(UTC)
 
 
 def ids(table: str) -> list[int]:
+    from app.db.session import get_session_factory
+    from sqlalchemy import text
+
     with get_session_factory()() as session:
         return [row[0] for row in session.execute(text(f"SELECT id FROM {table} ORDER BY id"))]
 
@@ -87,6 +82,14 @@ def differences(left: object, right: object, path: str = "") -> list[str]:
 
 
 def main() -> int:
+    # Without an address both programs would use the default one, which can be real research.
+    if "DATABASE_URL" not in os.environ:
+        raise SystemExit("Set DATABASE_URL to a disposable copy first.")
+    for name in ("OPENAI", "XAI", "TAVILY", "FRED", "OPENAI_ADMIN", "XAI_MANAGEMENT"):
+        os.environ[f"{name}_API_KEY"] = ""
+    from app.main import app
+    from fastapi.testclient import TestClient
+
     binary = sys.argv[1] if len(sys.argv) > 1 else str(ROOT / "native/target/debug/intellibot-call")
     pairs = requests()
     lines = "".join(f"{method} {json.dumps(params)}\n" for _, method, params in pairs)
