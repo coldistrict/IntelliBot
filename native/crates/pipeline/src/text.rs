@@ -11,10 +11,15 @@ use crate::cues;
 
 const MAX_DOCUMENT_CHARS: usize = 18_000;
 
+/// A pattern whose `\s` also matches four old control characters, as in Python.
+pub fn regex(pattern: &str) -> Regex {
+    Regex::new(&pattern.replace(r"\s", r"[\s\x1c-\x1f]")).expect("a valid pattern")
+}
+
 macro_rules! pattern {
-    ($name:ident, $($text:expr),+ $(,)?) => {
+    ($name:ident, $text:expr) => {
         static $name: std::sync::LazyLock<regex::Regex> =
-            std::sync::LazyLock::new(|| regex::Regex::new(concat!($($text),+)).expect("a valid pattern"));
+            std::sync::LazyLock::new(|| crate::text::regex($text));
     };
 }
 pub(crate) use pattern;
@@ -79,7 +84,7 @@ pub fn expand(text: &str) -> String {
             (r"(?i)\bscotus\b", "supreme court"),
             (r"(?i)\beo\b", "executive order"),
         ]
-        .map(|(alias, full)| (Regex::new(alias).expect("a valid pattern"), full))
+        .map(|(alias, full)| (regex(alias), full))
         .into()
     });
     let mut text = text.to_string();
@@ -119,14 +124,14 @@ pub fn shared(a: &Terms, b: &Terms) -> usize {
 
 /// Split where one sentence ends and another begins.
 pub fn sentences(text: &str) -> Vec<&str> {
-    pattern!(END, r#"[.!?]([\s\x1c-\x1f]+)[A-Z0-9"']"#);
+    pattern!(END, r#"[.!?](\s+)[A-Z0-9"']"#);
     let gaps = END.captures_iter(text).filter_map(|found| found.get(1)).map(|gap| gap.range());
     pieces(text, gaps).into_iter().map(py::strip).filter(|piece| !piece.is_empty()).collect()
 }
 
 /// Split after every full stop, question mark or exclamation mark, and at every line end.
 pub fn statements(text: &str) -> Vec<&str> {
-    pattern!(END, r"[.!?]([\s\x1c-\x1f]+)|(\n+)");
+    pattern!(END, r"[.!?](\s+)|(\n+)");
     let gaps = END.captures_iter(text).filter_map(|found| found.get(1).or(found.get(2)));
     pieces(text, gaps.map(|gap| gap.range()))
 }
