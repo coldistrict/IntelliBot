@@ -27,6 +27,7 @@ struct HistoryScreen: View {
     @State private var typed = ""
     @State private var selection: AnalysisSummary.ID?
     @State private var list = Loader<AnalysisList>()
+    @State private var isWide = true
     private let pageSize = 20
 
     var body: some View {
@@ -35,7 +36,7 @@ struct HistoryScreen: View {
             Divider()
             if let page = list.value {
                 if let problem = list.problem {
-                    Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red).padding(8)
+                    Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.bad.textColor).padding(8)
                 }
                 if page.items.isEmpty { empty } else { table(page.items) }
                 if page.total > pageSize || query.offset > 0 {
@@ -46,6 +47,7 @@ struct HistoryScreen: View {
                 LoadState(problem: list.problem, title: "The research log cannot be loaded", retry: load)
             }
         }
+        .noticesRoom($isWide, from: 780)
         .navigationTitle("History")
         .searching($typed, prompt: "Search history")
         .task(id: typed) {
@@ -94,17 +96,19 @@ struct HistoryScreen: View {
                 .padding(.vertical, 4)
                 .help(item.title)
             }
-            .width(min: 260, ideal: 480)
+            .width(min: 230)
             TableColumn("Market Yes") { Text(Format.percent($0.marketPrior)).foregroundStyle(.secondary).monospacedDigit() }
                 .width(76)
             TableColumn("Model Yes") { item in
                 Text(item.isInvalid ? "—" : Format.percent(item.forecastYes)).fontWeight(.semibold).monospacedDigit()
             }
             .width(72)
-            TableColumn("Confidence") { item in
-                Text(item.isInvalid ? "—" : item.latestConfidenceLabel?.capitalized ?? "—").foregroundStyle(.secondary)
+            if isWide {
+                TableColumn("Confidence") { item in
+                    Text(item.isInvalid ? "—" : item.latestConfidenceLabel?.capitalized ?? "—").foregroundStyle(.secondary)
+                }
+                .width(76)
             }
-            .width(76)
             TableColumn("Status") { Badge($0.statusText, $0.statusTone) }
                 .width(94)
             TableColumn("Updated") { item in

@@ -11,9 +11,6 @@ struct IntelliBotApp: App {
         }
         .defaultSize(width: 1240, height: 860)
         .commands {
-            CommandGroup(after: .appSettings) {
-                Button("Show Log") { app.openLog() }
-            }
             CommandGroup(replacing: .newItem) {
                 Button("New Analysis") { app.destination = .newAnalysis; app.path = [] }.keyboardShortcut("n")
             }
@@ -36,7 +33,9 @@ struct IntelliBotApp: App {
                     .keyboardShortcut("[")
                     .disabled(app.path.isEmpty)
             }
-            CommandGroup(replacing: .help) {}
+            CommandGroup(replacing: .help) {
+                Button("Show Log") { app.openLog() }
+            }
         }
 
         Settings {

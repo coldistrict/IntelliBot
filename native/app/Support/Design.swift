@@ -10,6 +10,9 @@ extension Tone {
         }
     }
 
+    /// The color for text. The plain system colors are too pale on white.
+    var textColor: Color { self == .plain ? .secondary : color.mix(with: .primary, by: 0.3) }
+
     /// Up is good and down is bad. Zero is neither.
     init(_ value: Double?) {
         self = switch value {
@@ -89,7 +92,7 @@ extension Figure where Value == Text {
     init(_ label: String, big value: String, tone: Tone = .plain, note: String? = nil) {
         self.init(label: label, note: note) {
             Text(value).font(.system(size: 30, weight: .semibold)).monospacedDigit()
-                .foregroundStyle(tone == .plain ? AnyShapeStyle(.primary) : AnyShapeStyle(tone.color))
+                .foregroundStyle(tone == .plain ? AnyShapeStyle(.primary) : AnyShapeStyle(tone.textColor))
         }
     }
 }

@@ -1,26 +1,31 @@
 import SwiftUI
 
+/// What is typed in the journal and not saved yet. The report keeps it while the journal is hidden.
+struct JournalDraft {
+    var estimate = "50"
+    var intent = Decision.noBet
+    var decision = Decision.noBet
+    var conviction = 3
+    var rationale = ""
+    var changed = ""
+    var verdict = "approve"
+    var note = ""
+
+    var chance: Double? {
+        Double(estimate.trimmingCharacters(in: .whitespaces).replacing(",", with: ".")).flatMap { (0...100).contains($0) ? $0 / 100 : nil }
+    }
+}
+
 /// What the user thought before and after reading, and their review of the run.
 struct JournalView: View {
     let report: Report
     let engine: Engine
+    @Binding var draft: JournalDraft
     let refresh: () async -> Void
     @State private var journal = Loader<Journal>()
     @State private var isSaving = false
     @State private var problem: String?
 
-    @State private var estimate = "50"
-    @State private var intent = Decision.noBet
-    @State private var decision = Decision.noBet
-    @State private var conviction = 3
-    @State private var rationale = ""
-    @State private var changed = ""
-    @State private var verdict = "approve"
-    @State private var note = ""
-
-    private var chance: Double? {
-        Double(estimate.trimmingCharacters(in: .whitespaces).replacing(",", with: ".")).flatMap { (0...100).contains($0) ? $0 / 100 : nil }
-    }
     private var id: Parameter { .int(report.request.id) }
 
     var body: some View {
@@ -28,15 +33,15 @@ struct JournalView: View {
             if let problem = problem ?? journal.problem { Notice(text: problem) }
             Section {
                 LabeledContent("Yes, in percent") {
-                    TextField("Yes, in percent", text: $estimate).labelsHidden().multilineTextAlignment(.trailing).frame(width: 56)
+                    TextField("Yes, in percent", text: $draft.estimate).labelsHidden().multilineTextAlignment(.trailing).frame(width: 56)
                 }
-                decisions("Intent", $intent)
+                decisions("Intent", $draft.intent)
                 Button("Save First Estimate") {
                     save("analyses.journal_before", [
-                        "id": id, "prior_probability": chance.map { .number($0) }, "intended_action": .text(intent.rawValue),
+                        "id": id, "prior_probability": draft.chance.map { .number($0) }, "intended_action": .text(draft.intent.rawValue),
                     ])
                 }
-                .disabled(chance == nil || isBusy)
+                .disabled(draft.chance == nil || isBusy)
             } header: {
                 Text("Before reading")
             } footer: {
@@ -44,17 +49,17 @@ struct JournalView: View {
             }
             if !report.isRunning {
                 Section("After reading") {
-                    decisions("Decision", $decision)
-                    Picker("Conviction", selection: $conviction) { ForEach(1...5, id: \.self) { Text("\($0) of 5").tag($0) } }
-                    text("Why this decision?", $rationale)
-                    text("What changed after research?", $changed)
+                    decisions("Decision", $draft.decision)
+                    Picker("Conviction", selection: $draft.conviction) { ForEach(1...5, id: \.self) { Text("\($0) of 5").tag($0) } }
+                    text("Why this decision?", $draft.rationale)
+                    text("What changed after research?", $draft.changed)
                     Button("Save Decision") {
                         save("analyses.journal_after", [
-                            "id": id, "decision": .text(decision.rawValue), "conviction": .int(conviction),
-                            "rationale": .text(rationale), "what_changed": .text(changed),
-                        ]) { (rationale, changed) = ("", "") }
+                            "id": id, "decision": .text(draft.decision.rawValue), "conviction": .int(draft.conviction),
+                            "rationale": .text(draft.rationale), "what_changed": .text(draft.changed),
+                        ]) { (draft.rationale, draft.changed) = ("", "") }
                     }
-                    .disabled(rationale.allSatisfy(\.isWhitespace) || isBusy)
+                    .disabled(draft.rationale.allSatisfy(\.isWhitespace) || isBusy)
                 }
             }
             entries
@@ -82,14 +87,14 @@ struct JournalView: View {
     @ViewBuilder private var review: some View {
         if report.request.status == .complete {
             Section("Review of this run") {
-                Picker("Verdict", selection: $verdict) {
+                Picker("Verdict", selection: $draft.verdict) {
                     ForEach(["approve", "reject", "watch", "rerun"], id: \.self) { Text($0.capitalized) }
                 }
-                text("Note (optional)", $note)
+                text("Note (optional)", $draft.note)
                 Button("Save Review") {
-                    let written = note.trimmingCharacters(in: .whitespacesAndNewlines)
-                    save("analyses.review", ["id": id, "decision": .text(verdict), "note": written.isEmpty ? nil : .text(written)]) {
-                        note = ""
+                    let written = draft.note.trimmingCharacters(in: .whitespacesAndNewlines)
+                    save("analyses.review", ["id": id, "decision": .text(draft.verdict), "note": written.isEmpty ? nil : .text(written)]) {
+                        draft.note = ""
                     }
                 }
                 .disabled(isBusy)
