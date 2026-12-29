@@ -191,7 +191,9 @@ struct ScoreboardScreen: View {
 
     private func line(_ cells: [String]) -> some View {
         ForEach(Array(cells.enumerated()), id: \.offset) { index, text in
-            Text(text).frame(maxWidth: .infinity, alignment: index == 0 ? .leading : .trailing)
+            // Equal columns would cut off a long name beside short numbers.
+            Text(text).fixedSize().frame(maxWidth: index == 0 ? .infinity : nil, alignment: .leading)
+                .gridColumnAlignment(index == 0 ? .leading : .trailing)
         }
     }
 
