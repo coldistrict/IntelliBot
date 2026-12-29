@@ -3,8 +3,12 @@
 //! The page comes from a search result, so nothing in it is trusted: its size, its nesting and
 //! the time to load it are limited, and the work grows only with the length of the page.
 
+use std::sync::LazyLock;
+
 use html5gum::{DefaultEmitter, StartTag, Token, Tokenizer};
 use ib_core::ports::PageReader;
+use ib_core::py;
+use regex::Regex;
 
 use crate::http::Http;
 
@@ -44,9 +48,27 @@ pub fn main_text(html: &str) -> Option<String> {
         return None;
     }
     let main = page.main_element();
-    let text = page.text_of(main, false);
-    let text = if text.chars().count() < SHORT_TEXT { page.text_of(main, true) } else { text };
+    let mut lines = page.lines_of(main, false);
+    if length(&lines) < SHORT_TEXT {
+        let with_tables = page.lines_of(main, true);
+        if length(&with_tables) > length(&lines) {
+            lines = with_tables;
+        } else if page.elements[main].is_article {
+            // The Python app's reader looks at such an article a second time and keeps both results.
+            // That decides whether the article is long enough to use, so it is the same here.
+            let again: Vec<_> = lines.iter().filter(|(_, heading)| !heading).cloned().collect();
+            lines.extend(again);
+        }
+    }
+    let text = lines.into_iter().map(|(line, _)| line).collect::<Vec<_>>().join("\n");
     (!text.is_empty()).then_some(text)
+}
+
+/// A line and whether it is a heading.
+type Line = (String, bool);
+
+fn length(lines: &[Line]) -> usize {
+    lines.iter().map(|(line, _)| line.chars().count() + 1).sum::<usize>().saturating_sub(1)
 }
 
 enum Child {
@@ -98,7 +120,6 @@ const CLUTTER_NAMES: &[&str] = &[
     "editsection",
     "footer",
     "menu",
-    "meta",
     "modal",
     "nav",
     "navbar",
@@ -122,8 +143,20 @@ const CLUTTER_NAMES: &[&str] = &[
     "widget",
 ];
 /// These count anywhere in a name, such as `SiteCookieNotice`.
-const CLUTTER_PARTS: &[&str] =
-    &["advert", "breadcrumb", "cookie", "newsletter", "paywall", "recommend", "sidebar", "subscri"];
+const CLUTTER_PARTS: &[&str] = &[
+    "advert",
+    "article-meta",
+    "breadcrumb",
+    "cookie",
+    "entry-meta",
+    "newsletter",
+    "paywall",
+    "post-meta",
+    "recommend",
+    "sidebar",
+    "subscri",
+    "wp-meta",
+];
 const ARTICLE_NAMES: &[&str] = &[
     "articlebody",
     "articlecontent",
@@ -315,7 +348,7 @@ impl Page {
             let inside = self.elements[main].children.iter().find_map(|child| match child {
                 Child::Element(index) => {
                     let element = &self.elements[*index];
-                    let holds_most = !element.dropped && element.prose * 100 >= whole * 85 && whole > 0;
+                    let holds_most = !element.dropped && element.prose * 100 >= whole * 95 && whole > 0;
                     (holds_most && CONTAINERS.contains(&element.tag.as_str())).then_some(*index)
                 }
                 Child::Text(_) => None,
@@ -327,7 +360,7 @@ impl Page {
         }
     }
 
-    fn text_of(&self, main: usize, with_tables: bool) -> String {
+    fn lines_of(&self, main: usize, with_tables: bool) -> Vec<Line> {
         let mut lines = Lines::default();
         self.write(main, with_tables, false, &mut lines);
         lines.end();
@@ -335,7 +368,7 @@ impl Page {
         while lines.done.last().is_some_and(|(_, heading)| *heading) {
             lines.done.pop();
         }
-        lines.done.into_iter().map(|(line, _)| line).collect::<Vec<_>>().join("\n")
+        lines.done
     }
 
     fn write(&self, index: usize, with_tables: bool, in_link: bool, lines: &mut Lines) {
@@ -404,7 +437,7 @@ impl Element {
 /// Collects text until a block ends, then keeps it as one line unless it is only links.
 #[derive(Default)]
 struct Lines {
-    done: Vec<(String, bool)>,
+    done: Vec<Line>,
     current: String,
     linked: usize,
     heading: bool,
@@ -420,7 +453,10 @@ impl Lines {
     }
 
     fn end(&mut self) {
-        let text = self.current.split_whitespace().collect::<Vec<_>>().join(" ");
+        // Soft hyphens and other characters that are never seen would only split words.
+        static UNSEEN: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"[\p{C}&&[^\s\x1c-\x1f]]").expect("a valid pattern"));
+        let text = py::words(&UNSEEN.replace_all(&self.current, "")).collect::<Vec<_>>().join(" ");
         let only_links = !self.heading && self.linked * 10 >= text.len() * 8 && text.len() < 200;
         if !text.is_empty() && !only_links {
             let text = if self.item { format!("- {text}") } else { text };
