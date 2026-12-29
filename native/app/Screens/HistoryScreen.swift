@@ -14,7 +14,7 @@ struct HistoryScreen: View {
         }
     }
 
-    private struct Query: Equatable {
+    private struct Query: Hashable {
         var text = ""
         var filter = Filter.all
         var template: Template?
@@ -47,7 +47,7 @@ struct HistoryScreen: View {
             }
         }
         .navigationTitle("History")
-        .searchable(text: $typed, prompt: "Search history")
+        .searching($typed, prompt: "Search history")
         .task(id: typed) {
             let text = typed.trimmingCharacters(in: .whitespaces)
             guard text != query.text else { return }
@@ -105,7 +105,7 @@ struct HistoryScreen: View {
                 Text(item.isInvalid ? "—" : item.latestConfidenceLabel?.capitalized ?? "—").foregroundStyle(.secondary)
             }
             .width(76)
-            TableColumn("Status") { Badge(text: $0.statusText, tone: $0.statusTone) }
+            TableColumn("Status") { Badge($0.statusText, $0.statusTone) }
                 .width(94)
             TableColumn("Updated") { item in
                 Text(Format.day(item.updatedAt)).foregroundStyle(.secondary)
@@ -127,7 +127,7 @@ struct HistoryScreen: View {
             if isFiltered {
                 Button("Clear Filters") { typed = ""; query = Query() }
             } else {
-                Button("New Analysis") { app.section = .newAnalysis }
+                Button("New Analysis") { app.destination = .newAnalysis }
             }
         }
     }
