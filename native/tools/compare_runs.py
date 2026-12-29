@@ -13,6 +13,8 @@ timing decides which call meets a limit or finds another's saved reply.
 import argparse
 import json
 import os
+import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -23,7 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from threading import Thread
 
-from canned_server import Server
+from canned_server import REAL, Server
 from compare_reads import ROOT, differences
 
 CASES = [
@@ -158,12 +160,14 @@ def scrub(value: object, key: str = "", documents: dict[int, int] | None = None)
     return value
 
 
+def query(database: str, sql: str) -> list:
+    """The first column of every row."""
+    command = ["psql", "-d", database, "-Atc", f"SELECT coalesce(json_agg(x), '[]') FROM ({sql}) t(x)"]
+    return json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
+
+
 def rows(database: str, table: str) -> list:
-    text = subprocess.run(
-        ["psql", "-d", database, "-Atc", f"SELECT coalesce(json_agg(t ORDER BY id), '[]') FROM {table} t"],
-        capture_output=True, text=True, check=True,
-    ).stdout
-    found = scrub(json.loads(text))
+    found = scrub(query(database, f"SELECT t FROM {table} t ORDER BY id"))
     if table in UNORDERED:
         found = sorted(({**row, "id": 0} for row in found), key=lambda row: json.dumps(row, sort_keys=True))
     return found
@@ -199,6 +203,8 @@ def main() -> int:
     options.add_argument("--rounds", type=int, default=1, help="try this many seeds")
     options.add_argument("--keep", action="store_true", help="keep both databases")
     options.add_argument("--limit", action="append", default=[], metavar="NAME=VALUE", help="such as MAX_RUN_CALLS=20")
+    options.add_argument("--no-keys", action="store_true", help="leave every key blank, so only fixed rules decide")
+    options.add_argument("--texts", metavar="DATABASE", help="ask questions and use source texts saved in this database")
     options.add_argument("--check-tool", action="store_true", help="compare Python with itself")
     options.add_argument("--parallel", action="store_true", help="run evidence calls six at a time, as the apps do")
     options.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
@@ -208,13 +214,26 @@ def main() -> int:
         return 0
     if chosen.rounds > 1:  # One process per seed, because the Python app keeps its settings.
         arguments = [argument for limit in chosen.limit for argument in ("--limit", limit)]
+        arguments += ["--texts", chosen.texts] if chosen.texts else []
         seeds = [f"{chosen.seed}-{number}" for number in range(chosen.rounds)]
-        flags = [f"--{name}" for name in ("check-tool", "parallel") if getattr(chosen, name.replace("-", "_"))]
+        flags = [f"--{name}" for name in ("check-tool", "parallel", "no-keys") if getattr(chosen, name.replace("-", "_"))]
         run = [sys.executable, __file__, *arguments, *flags]
         with ThreadPoolExecutor(2) as two:
             return max(two.map(lambda seed: subprocess.run([*run, "--seed", seed]).returncode, seeds))
 
+    cases = CASES
+    if chosen.texts:
+        claims = query(chosen.texts, "SELECT DISTINCT input_text FROM analysis_requests WHERE input_type = 'custom_claim'")
+        titles = query(chosen.texts, "SELECT DISTINCT title FROM markets")
+        cases = [{"custom_claim": text} for text in sorted({*claims, *titles}) if 5 <= len(text.strip()) <= 500]
+        random.Random(chosen.seed).shuffle(cases)
+        cases = cases[:16]
+        for text in query(chosen.texts, "SELECT DISTINCT content_text FROM documents"):
+            REAL.extend(part.strip() for part in re.findall(r"[^.!?\n]{30,300}[.!?]", text))
+        REAL.sort()
     limits = dict(limit.split("=", 1) for limit in chosen.limit)
+    if chosen.no_keys:
+        limits |= {f"{name}_API_KEY": "" for name in ("OPENAI", "XAI", "FRED")}
     databases = {name: f"ib_compare_{name.lower()}_{os.getpid()}" for name in ("Python", "Rust")}
     servers = {name: Server(seed=chosen.seed) for name in databases}
     for name, database in databases.items():
@@ -241,7 +260,7 @@ def main() -> int:
                 subprocess.run(migrate, cwd=ROOT / "backend", env={**os.environ, **env}, check=True, capture_output=True)
             log = Path(tempfile.gettempdir()) / f"{databases[name]}.log"
             programs.append(Program(name, worker if in_python else engine, env, log))
-        for case in [*CASES, {"rerun": 1}, {"rerun": 4}]:
+        for case in [*cases, {"rerun": 1}, {"rerun": 4}]:
             method = "analyses.rerun" if "rerun" in case else "analyses.create"
             params = {"id": case["rerun"]} if "rerun" in case else case
             with ThreadPoolExecutor() as both:
@@ -270,7 +289,7 @@ def main() -> int:
         problems += len(missing) + len(extra)
         for number in range(min(3, max(len(missing), len(extra)))):
             print("REQUEST", *(first_difference(missing[number:], extra[number:])), sep="\n    ")
-        print(f"Seed {chosen.seed}: {len(CASES) + 2} analyses, {total} rows and {len(python_log)} requests compared.")
+        print(f"Seed {chosen.seed}: {len(cases) + 2} analyses, {total} rows and {len(python_log)} requests compared.")
         print(f"DIFFERENT: {problems}" if problems else "IDENTICAL")
         return bool(problems)
     finally:
