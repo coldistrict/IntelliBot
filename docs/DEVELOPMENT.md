@@ -44,6 +44,7 @@ Swift screens  ──  two C functions, JSON  ──  Rust core  ──  Postgre
 | The name of a backup says its database, time and number of analyses | There is no second record that could disagree with the files. A copy with more analyses than the newest is never removed. |
 | The scoreboard counts each market once and gives no verdict below 30 markets | Repeated runs on one market are not new evidence, and a few results are mostly luck. |
 | "Worth researching" shows its rule and gives no score | A score would look like a forecast. The rule is a fixed filter that anyone can check. |
+| All keys are in one Keychain item | After each new build, macOS asks for the password once per item. |
 | Without `DATABASE_URL` the app stops with a message | A default address could be the wrong database. |
 
 ## Tests

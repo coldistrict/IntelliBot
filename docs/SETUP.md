@@ -46,7 +46,7 @@ To look around first, `make demo` opens the app with invented markets and model 
 
 ### Updates
 
-Quit IntelliBot, get the new code, run `make install` and open the app again. macOS then asks for your Mac password once per saved key. Choose **Always Allow**. The app is signed on your Mac without a developer certificate, so macOS treats each build as a new program.
+Quit IntelliBot, get the new code, run `make install` and open the app again. macOS then asks for your Mac password once, to read your saved keys. Choose **Always Allow**. The app is signed on your Mac without a developer certificate, so macOS treats each build as a new program. The first update from a version that kept each key separately still asks once per key.
 
 ### If something goes wrong
 

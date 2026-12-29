@@ -34,7 +34,8 @@ private struct KeysPane: View {
         Form {
             Section {
                 ForEach(Keys.names, id: \.name) { key in
-                    SecureField(key.title, text: Binding { typed[key.name] ?? "" } set: { typed[key.name] = $0 }, prompt: Text("Not in Keychain"))
+                    SecureField(key.title, text: Binding { typed[key.name] ?? "" } set: { typed[key.name] = $0 },
+                        prompt: Text(Keys.saved.hidden.contains(key.name) ? "Could not be read" : "Not in Keychain"))
                 }
             } footer: {
                 Text("Keys are kept in your Mac’s Keychain. An empty field uses the key from the settings file.")
@@ -62,22 +63,22 @@ private struct KeysPane: View {
     }
 
     private func read() {
-        saved = Dictionary(uniqueKeysWithValues: Keys.names.map { ($0.name, Keys.read($0.name) ?? "") })
+        saved = Dictionary(uniqueKeysWithValues: Keys.names.map { ($0.name, Keys.saved.values[$0.name] ?? "") })
         typed = saved
+        problem = Keys.saved.problem
     }
 
     private func save() {
-        problem = nil
-        for key in Keys.names {
-            let value = (typed[key.name] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard value != saved[key.name] else { continue }
-            if let reason = Keys.save(key.name, value) {
-                problem = "The \(key.title) key was not saved. \(reason)"
-            } else {
-                hasChanged = true
+        let changes = typed.mapValues { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { $0.value != saved[$0.key] }
+        if !changes.isEmpty {
+            if let reason = Keys.saved.save(changes) {
+                problem = "The change was not saved. \(reason)"
+                return
             }
+            hasChanged = true
         }
-        if problem == nil { read() }
+        read()
     }
 }
 

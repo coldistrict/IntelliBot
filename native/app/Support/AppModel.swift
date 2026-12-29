@@ -79,7 +79,7 @@ final class AppModel {
     func start() async {
         phase = .starting
         do {
-            let values = Keys.all().merging(Self.backupFolders) { key, _ in key }
+            let values = Keys.saved.values.merging(Self.backupFolders) { key, _ in key }
             phase = .ready(try await Engine.open(settingsFile: Self.settingsFile, values: values))
         } catch {
             phase = .failed(error.localizedDescription)

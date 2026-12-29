@@ -2,6 +2,7 @@ import Foundation
 import Security
 
 /// API keys kept in the login Keychain. A key saved here is used instead of the one in the settings file.
+@MainActor
 enum Keys {
     static let service = ProcessInfo.processInfo.environment["INTELLIBOT_KEYCHAIN"] ?? "IntelliBot"
     static let names = [
@@ -9,33 +10,39 @@ enum Keys {
         (name: "TAVILY_API_KEY", title: "Tavily search"), (name: "FRED_API_KEY", title: "FRED"),
     ]
 
+    /// Read once, at the first use. Each reading can show a password dialog.
+    static var saved = SavedKeys(names: names.map(\.name), in: keychain)
+
+    private static let keychain = Keychain(
+        read: { name in
+            var query = item(name)
+            query[kSecReturnData as String] = true
+            var found: CFTypeRef?
+            let status = SecItemCopyMatching(query as CFDictionary, &found)
+            if status == errSecItemNotFound { return .missing }
+            guard status == errSecSuccess, let data = found as? Data, let text = String(data: data, encoding: .utf8)
+            else { return .refused }
+            return .value(text)
+        },
+        write: { name, text in
+            let value = [kSecValueData as String: Data(text.utf8)]
+            var status = SecItemUpdate(item(name) as CFDictionary, value as CFDictionary)
+            if status == errSecItemNotFound {
+                status = SecItemAdd(item(name).merging(value) { $1 } as CFDictionary, nil)
+            }
+            return problem(status)
+        },
+        delete: { name in
+            let status = SecItemDelete(item(name) as CFDictionary)
+            return status == errSecItemNotFound ? nil : problem(status)
+        })
+
     private static func item(_ name: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: service, kSecAttrAccount as String: name]
     }
 
-    static func read(_ name: String) -> String? {
-        var query = item(name)
-        query[kSecReturnData as String] = true
-        var found: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess, let data = found as? Data
-        else { return nil }
-        return String(data: data, encoding: .utf8)
-    }
-
-    static func all() -> [String: String] {
-        Dictionary(uniqueKeysWithValues: names.compactMap { key in read(key.name).map { (key.name, $0) } })
-    }
-
-    /// An empty value removes the saved key. The answer is `nil`, or the reason it failed.
-    static func save(_ name: String, _ value: String) -> String? {
-        let removed = SecItemDelete(item(name) as CFDictionary)
-        var status = removed == errSecItemNotFound ? errSecSuccess : removed
-        if !value.isEmpty {
-            var new = item(name)
-            new[kSecValueData as String] = Data(value.utf8)
-            status = SecItemAdd(new as CFDictionary, nil)
-        }
+    private static func problem(_ status: OSStatus) -> String? {
         if status == errSecSuccess { return nil }
         return SecCopyErrorMessageString(status, nil) as String? ?? "Error \(status)"
     }
