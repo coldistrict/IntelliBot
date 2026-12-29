@@ -121,6 +121,8 @@ Tick a line only after it worked in the native window.
 
 **App**
 - [x] Settings: provider status, Check keys, billing
+- [x] Keys copied from the Python app, and accepted by OpenAI, Grok and Tavily
+- [x] One analysis with real providers, on December 29, 2026: 112 model calls, none failed, 2m 19s, $0.51 in model cost. It was saved with a published forecast and blind read v2, and no earlier row changed
 - [ ] Typing and saving a key in Settings, then Quit and Reopen. The Keychain code passed a direct test with made-up values
 - [x] Quit warning during an analysis
 - [x] Clear message and retry when the database is not running
@@ -129,10 +131,9 @@ Tick a line only after it worked in the native window.
 - [x] Interrupted analyses continue, scheduled outcome checks run
 - [x] Limits on calls, tokens, cost and time. The call limit was seen in the window, the others only in the comparison runs
 
-Everything ticked was used in the app's own window, with canned providers and a disposable database.
+Everything ticked was used in the app's own window. Apart from the keys and the one real analysis, that was with canned providers and a disposable database.
 
 ### Not checked in the window
 
-- An analysis with real, paid providers.
 - VoiceOver, right-click menus, reading values off the chart with the pointer, and the list of trusted posts.
 - The notice shown when a market comes from a saved snapshot.
