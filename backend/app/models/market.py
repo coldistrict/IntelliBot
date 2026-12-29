@@ -36,12 +36,20 @@ class Market(TimestampMixin, Base):
     yes_token_id: Mapped[str | None] = mapped_column(String(255))
     no_token_id: Mapped[str | None] = mapped_column(String(255))
 
-    analysis_requests: Mapped[list["AnalysisRequest"]] = relationship(back_populates="market")
-    analysis_runs: Mapped[list["AnalysisRun"]] = relationship(back_populates="market")
-    rule_parses: Mapped[list["RuleParse"]] = relationship(back_populates="market")
-    snapshots: Mapped[list["Snapshot"]] = relationship(back_populates="market")
+    analysis_requests: Mapped[list["AnalysisRequest"]] = relationship(
+        back_populates="market", order_by="AnalysisRequest.id"
+    )
+    analysis_runs: Mapped[list["AnalysisRun"]] = relationship(
+        back_populates="market", order_by="AnalysisRun.id"
+    )
+    rule_parses: Mapped[list["RuleParse"]] = relationship(
+        back_populates="market", order_by="RuleParse.id"
+    )
+    snapshots: Mapped[list["Snapshot"]] = relationship(
+        back_populates="market", order_by="Snapshot.id"
+    )
     price_points: Mapped[list["MarketPricePoint"]] = relationship(
-        back_populates="market", cascade="all, delete-orphan"
+        back_populates="market", cascade="all, delete-orphan", order_by="MarketPricePoint.id"
     )
 
 

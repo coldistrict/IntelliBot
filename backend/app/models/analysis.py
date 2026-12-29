@@ -82,13 +82,13 @@ class AnalysisRequest(TimestampMixin, Base):
 
     market: Mapped["Market | None"] = relationship(back_populates="analysis_requests")
     rule_parses: Mapped[list["RuleParse"]] = relationship(
-        back_populates="analysis_request", cascade="all, delete-orphan"
+        back_populates="analysis_request", cascade="all, delete-orphan", order_by="RuleParse.id"
     )
     analysis_runs: Mapped[list["AnalysisRun"]] = relationship(
-        back_populates="request", cascade="all, delete-orphan"
+        back_populates="request", cascade="all, delete-orphan", order_by="AnalysisRun.id"
     )
     execution_events: Mapped[list["ExecutionEvent"]] = relationship(
-        back_populates="request", cascade="all, delete-orphan"
+        back_populates="request", cascade="all, delete-orphan", order_by="ExecutionEvent.id"
     )
 
 
@@ -133,7 +133,9 @@ class RuleParse(Base):
 
     analysis_request: Mapped["AnalysisRequest"] = relationship(back_populates="rule_parses")
     market: Mapped["Market | None"] = relationship(back_populates="rule_parses")
-    analysis_runs: Mapped[list["AnalysisRun"]] = relationship(back_populates="rule_parse")
+    analysis_runs: Mapped[list["AnalysisRun"]] = relationship(
+        back_populates="rule_parse", order_by="AnalysisRun.id"
+    )
 
 
 class AnalysisRun(Base):
@@ -194,19 +196,19 @@ class AnalysisRun(Base):
     market: Mapped["Market | None"] = relationship(back_populates="analysis_runs")
     rule_parse: Mapped["RuleParse"] = relationship(back_populates="analysis_runs")
     sources: Mapped[list["Source"]] = relationship(
-        back_populates="analysis_run", cascade="all, delete-orphan"
+        back_populates="analysis_run", cascade="all, delete-orphan", order_by="Source.id"
     )
     documents: Mapped[list["Document"]] = relationship(
-        back_populates="analysis_run", cascade="all, delete-orphan"
+        back_populates="analysis_run", cascade="all, delete-orphan", order_by="Document.id"
     )
     passages: Mapped[list["Passage"]] = relationship(
-        back_populates="analysis_run", cascade="all, delete-orphan"
+        back_populates="analysis_run", cascade="all, delete-orphan", order_by="Passage.id"
     )
     fact_claims: Mapped[list["FactClaim"]] = relationship(
-        back_populates="analysis_run", cascade="all, delete-orphan"
+        back_populates="analysis_run", cascade="all, delete-orphan", order_by="FactClaim.id"
     )
     factors: Mapped[list["Factor"]] = relationship(
-        back_populates="analysis_run", cascade="all, delete-orphan"
+        back_populates="analysis_run", cascade="all, delete-orphan", order_by="Factor.id"
     )
     recommendation: Mapped["Recommendation | None"] = relationship(
         back_populates="analysis_run", cascade="all, delete-orphan", uselist=False
@@ -215,17 +217,19 @@ class AnalysisRun(Base):
         back_populates="analysis_run", cascade="all, delete-orphan", uselist=False
     )
     reviews: Mapped[list["Review"]] = relationship(
-        back_populates="analysis_run", cascade="all, delete-orphan"
+        back_populates="analysis_run", cascade="all, delete-orphan", order_by="Review.id"
     )
-    snapshots: Mapped[list["Snapshot"]] = relationship(back_populates="analysis_run")
+    snapshots: Mapped[list["Snapshot"]] = relationship(
+        back_populates="analysis_run", order_by="Snapshot.id"
+    )
     execution_events: Mapped[list["ExecutionEvent"]] = relationship(
-        back_populates="analysis_run", cascade="all, delete-orphan"
+        back_populates="analysis_run", cascade="all, delete-orphan", order_by="ExecutionEvent.id"
     )
     published_forecast: Mapped["PublishedForecast | None"] = relationship(
         back_populates="analysis_run", cascade="all, delete-orphan", uselist=False
     )
     journal_events: Mapped[list["JournalEvent"]] = relationship(
-        back_populates="analysis_run", cascade="all, delete-orphan"
+        back_populates="analysis_run", cascade="all, delete-orphan", order_by="JournalEvent.id"
     )
 
 
@@ -260,13 +264,13 @@ class Source(Base):
 
     analysis_run: Mapped["AnalysisRun"] = relationship(back_populates="sources")
     documents: Mapped[list["Document"]] = relationship(
-        back_populates="source", cascade="all, delete-orphan"
+        back_populates="source", cascade="all, delete-orphan", order_by="Document.id"
     )
     passages: Mapped[list["Passage"]] = relationship(
-        back_populates="source", cascade="all, delete-orphan"
+        back_populates="source", cascade="all, delete-orphan", order_by="Passage.id"
     )
     fact_claims: Mapped[list["FactClaim"]] = relationship(
-        back_populates="source", cascade="all, delete-orphan"
+        back_populates="source", cascade="all, delete-orphan", order_by="FactClaim.id"
     )
 
 
@@ -291,7 +295,7 @@ class Document(Base):
     analysis_run: Mapped["AnalysisRun"] = relationship(back_populates="documents")
     source: Mapped["Source"] = relationship(back_populates="documents")
     passages: Mapped[list["Passage"]] = relationship(
-        back_populates="document", cascade="all, delete-orphan"
+        back_populates="document", cascade="all, delete-orphan", order_by="Passage.id"
     )
 
 
@@ -314,7 +318,9 @@ class Passage(Base):
     analysis_run: Mapped["AnalysisRun"] = relationship(back_populates="passages")
     source: Mapped["Source"] = relationship(back_populates="passages")
     document: Mapped["Document"] = relationship(back_populates="passages")
-    fact_claims: Mapped[list["FactClaim"]] = relationship(back_populates="passage")
+    fact_claims: Mapped[list["FactClaim"]] = relationship(
+        back_populates="passage", order_by="FactClaim.id"
+    )
 
 
 class FactClaim(Base):
@@ -354,7 +360,7 @@ class FactClaim(Base):
     source: Mapped["Source"] = relationship(back_populates="fact_claims")
     passage: Mapped["Passage | None"] = relationship(back_populates="fact_claims")
     factors: Mapped[list["Factor"]] = relationship(
-        back_populates="fact_claim", cascade="all, delete-orphan"
+        back_populates="fact_claim", cascade="all, delete-orphan", order_by="Factor.id"
     )
 
 
