@@ -2,7 +2,7 @@
 
 use chrono::Duration;
 use ib_core::drafts::SocialIntelDraft;
-use ib_core::scoring;
+use ib_core::{deadline, scoring};
 
 use super::*;
 use crate::Findings;
@@ -320,6 +320,17 @@ fn rejected_or_missing_sources_lower_the_quality() {
         created_at: py::now(),
     };
     let good = news(SourceTier::ReputableNews, "Text");
+    let step = |task: &str, result_mode| ExecutionEvent {
+        task_name: Some(task.into()),
+        result_mode,
+        ..event.clone()
+    };
+    // The blind read is an extra. Its failure says nothing about the forecast.
+    let extra = [event.clone(), step("blind_probability", ExecutionResultMode::Failed)];
+    assert_eq!(quality(&extra, std::slice::from_ref(&good), true), (RunQuality::Clean, vec![]));
+    let core = [step("rule_parse", ExecutionResultMode::DeterministicFallback)];
+    let replaced = json!({"code": "deterministic_fallback", "tasks": ["rule_parse"]});
+    assert_eq!(quality(&core, std::slice::from_ref(&good), true), (RunQuality::Warning, vec![replaced]));
     let blocked = Source { id: 2, exclusion_reason: Some("bot_block".into()), ..good.clone() };
     let input = source(SourceKind::ManualInput, SourceTier::GenericSocial, "Claim");
     let events = [event];
@@ -331,4 +342,29 @@ fn rejected_or_missing_sources_lower_the_quality() {
     );
     let nothing = json!({"code": "no_usable_retrieval"});
     assert_eq!(quality(&events, &[input, blocked], true), (RunQuality::Invalid, vec![rejected, nothing]));
+}
+
+#[test]
+fn social_posts_count_only_from_trusted_accounts_and_only_a_little() {
+    let official =
+        source(SourceKind::LiveSocial, SourceTier::OfficialSocial, "Official confirmation posted on X.");
+    let pasted =
+        source(SourceKind::ManualSocial, SourceTier::ReporterSocial, "Reporter expects movement soon.");
+    assert!(scoring::source_is_eligible(&official));
+    assert!(!scoring::source_is_eligible(&pasted));
+
+    let facts = [supported(11, 1), supported(12, 1)];
+    let factors = [factor(11, Stance::Yes, 0.6), factor(12, Stance::No, 0.9)];
+    let facts = facts.iter().map(|fact| (fact.id, fact)).collect();
+    let total = |source: &Source| scoring::capped_evidence(&factors, &facts, &[(1, source)].into());
+    assert_eq!(total(&official), -0.18);
+    assert_eq!(py::round(total(&news(SourceTier::ReputableNews, "Text")), 4), -0.3);
+}
+
+#[test]
+fn a_close_deadline_widens_the_range() {
+    let now = py::now();
+    let extra = |days| deadline::horizon(Some(now + Duration::days(days)), now).unwrap().amount;
+    assert_eq!([3, 30, 180, 181].map(extra), [0.06, 0.03, 0.01, 0.0]);
+    assert!(deadline::horizon(None, now).is_none());
 }
