@@ -277,8 +277,9 @@ class Handler(BaseHTTPRequestHandler):
             points = [{"timestamp": now - 3600 * n, "price": round(rng.uniform(0.2, 0.8), 3)} for n in range(30)]
             return self.send(200, {"data": points})
         if path.startswith("/gamma/markets/keyset"):
-            rows = [market(rng, str(900 + n), sentence(rng, "")) for n in range(30)]
-            return self.send(200, {"markets": rows, "next_cursor": None})
+            batch = int(query.get("after_cursor", "batch0").removeprefix("batch"))
+            rows = [market(rng, str(900 + 30 * batch + n), sentence(rng, "")) for n in range(30)]
+            return self.send(200, {"markets": rows, "next_cursor": f"batch{batch + 1}" if batch < 2 else None})
         if path == "/gamma/public-search":
             text = query.get("q", "")
             rows = [market(rng, str(rng.randrange(1000, 9999)), title) for title in (
