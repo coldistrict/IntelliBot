@@ -7,7 +7,7 @@ use crate::factors::{combine, fixed_mapping};
 use crate::facts::fallback_facts;
 use crate::passages::{chunks, contamination, document_text};
 use crate::retrieval::{search, search_relevance, search_requests};
-use crate::roles::corrected_role;
+use crate::roles::{corrected_role, fallback_role};
 use crate::text::{domain, expand, terms};
 use crate::topic::Topic;
 
@@ -134,6 +134,18 @@ fn legal_facts_count_only_when_they_bear_on_the_ruling() {
 
     let text = "Citizenship of all babies born in the United States is discussed in the 14th Amendment.";
     assert_eq!(stance(ORDER, ClaimFamily::LegalCase, text), Stance::Neutral);
+}
+
+#[test]
+fn a_ruling_without_a_decision_is_procedural_without_a_model_too() {
+    let rules = rules(ORDER, ClaimFamily::LegalCase);
+    let role =
+        |text| fallback_role(&Topic::new(&rules), &news(SourceTier::ReputableNews, text), &reported(text));
+    let blocked = "A federal appeals court upheld a block on President Trump's executive order ending birthright \
+                   citizenship.";
+    assert_eq!(role(blocked), EvidenceRole::DirectContradiction);
+    let deferred = format!("{blocked} The justices did not weigh in on the merits.");
+    assert_eq!(role(&deferred), EvidenceRole::Procedural);
 }
 
 #[test]

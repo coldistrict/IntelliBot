@@ -463,6 +463,13 @@ fn calls_side_by_side_give_the_same_report_every_time() {
         let facts = save(&db, |s| FactClaim::select(s, "WHERE analysis_run_id = $1 ORDER BY id", &[&run.id]));
         let factors = save(&db, |s| Factor::select(s, "WHERE analysis_run_id = $1 ORDER BY id", &[&run.id]));
         assert!(factors.len() >= 20 && factors.iter().any(|factor| factor.used_in_scoring));
+        // The first fact of a page counts in full, the others for a quarter.
+        let mut groups = BTreeSet::new();
+        for (fact, factor) in facts.iter().zip(&factors) {
+            let expected = if groups.insert(fact.uniqueness_group.clone()) { 1.0 } else { 0.25 };
+            assert_eq!(factor.uniqueness_multiplier, expected);
+        }
+        assert!(groups.len() < factors.len());
         let rows: Vec<_> = facts
             .into_iter()
             .zip(factors)
