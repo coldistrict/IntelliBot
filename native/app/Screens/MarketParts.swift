@@ -36,7 +36,7 @@ struct PriceChange: View {
 
     var body: some View {
         Text(Format.change(value))
-            .foregroundStyle((value ?? 0) == 0 ? AnyShapeStyle(.secondary) : AnyShapeStyle(Tone(value).color))
+            .foregroundStyle(Tone(value).textColor)
             .monospacedDigit()
             .help("Change in percentage points over 24 hours")
     }

@@ -12,14 +12,15 @@ struct ScoreboardScreen: View {
     @State private var board = Loader<Scoreboard>()
     @State private var part = Part.summary
     @State private var selection: Int?
+    @State private var isWide = true
     @State private var isChecking = false
     @State private var note: String?
 
     var body: some View {
         VStack(spacing: 0) {
-            if let note { Notice(text: note, tone: .plain).padding([.horizontal, .top], 12) }
+            if let note { Notice(text: note, tone: .plain).padding(12) }
             if let board = board.value {
-                if let problem = self.board.problem { Notice(text: problem, retry: load).padding([.horizontal, .top], 12) }
+                if let problem = self.board.problem { Notice(text: problem, retry: load).padding(12) }
                 switch part {
                 case .summary: summary(board)
                 case .resolved: resolved(board.resolved)
@@ -29,6 +30,7 @@ struct ScoreboardScreen: View {
                 LoadState(problem: board.problem, title: "The scoreboard cannot be loaded", retry: load)
             }
         }
+        .noticesRoom($isWide, from: 800)
         .navigationTitle("Scoreboard")
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -93,7 +95,7 @@ struct ScoreboardScreen: View {
             scores(summary)
             if summary.unlinkedRuns > 0 {
                 HStack {
-                    Text("\(Format.count(summary.unlinkedRuns, "run")) can never be scored, without a linked market.").foregroundStyle(.secondary)
+                    Text("\(Format.count(summary.unlinkedRuns, "run")) without a linked market can never be scored.").foregroundStyle(.secondary)
                     Button("Browse Markets") { app.showMarkets() }
                 }
             }
@@ -200,7 +202,7 @@ struct ScoreboardScreen: View {
             ContentUnavailableView("No Resolved Runs", systemImage: "flag.checkered", description: Text("Runs appear here after their market has an outcome."))
         } else {
             Table(rows, selection: $selection) {
-                TableColumn("Market") { name($0.title, $0.note) }.width(min: 200, ideal: 340)
+                TableColumn("Question") { name($0.title, $0.note) }.width(min: 190)
                 TableColumn("Model") { Text(Format.nearPercent($0.pHat)).monospacedDigit() }.width(50)
                 TableColumn("Market") { Text(Format.nearPercent($0.marketMidProb)).foregroundStyle(.secondary).monospacedDigit() }.width(52)
                 TableColumn("Outcome") { Badge($0.outcome.capitalized, $0.outcome == "yes" ? .good : .bad) }.width(62)
@@ -209,10 +211,10 @@ struct ScoreboardScreen: View {
                 }
                 .width(56)
                 TableColumn("Brier") { Text(Format.brier($0.modelBrier)).monospacedDigit() }.width(52)
-                TableColumn("Trade") { Text($0.trade).foregroundStyle(.secondary) }.width(84)
+                if isWide { TableColumn("Trade") { Text($0.trade).foregroundStyle(.secondary) }.width(84) }
                 TableColumn("Profit") { row in
                     Text(Format.signedMoney(row.tradePnl)).fontWeight(.semibold).monospacedDigit()
-                        .foregroundStyle((row.tradePnl ?? 0) == 0 ? AnyShapeStyle(.secondary) : AnyShapeStyle(Tone(row.tradePnl).color))
+                        .foregroundStyle(Tone(row.tradePnl).textColor)
                 }
                 .width(74)
             }
@@ -229,7 +231,7 @@ struct ScoreboardScreen: View {
             ContentUnavailableView("Nothing Pending", systemImage: "hourglass", description: Text("Forecasts wait here until their market resolves."))
         } else {
             Table(rows, selection: $selection) {
-                TableColumn("Market") { name($0.title, $0.note) }.width(min: 240, ideal: 480)
+                TableColumn("Question") { name($0.title, $0.note) }.width(min: 240)
                 TableColumn("Model") { Text(Format.nearPercent($0.pHat)).monospacedDigit() }.width(54)
                 TableColumn("Closes") { Text($0.marketExpiryAt.map(Format.day) ?? "—").foregroundStyle(.secondary) }.width(96)
                 TableColumn("State") { row in

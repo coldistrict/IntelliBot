@@ -18,12 +18,25 @@ struct ReportScreen: View {
     @State private var asksToRerun = false
     @State private var isRerunning = false
     @State private var rerunProblem: String?
+    @State private var journal = JournalDraft()
+    @State private var hasRoom = true
+    @State private var opensJournal = false
     @AppStorage("showsJournal") private var showsJournal = true
 
     var body: some View {
         Group {
             if let report = report.value {
-                if report.isFailed && report.latestRun == nil { stopped(report) } else { parts(report) }
+                if report.isFailed && report.latestRun == nil { stopped(report) } else {
+                    // An inspector next to the sidebar makes AppKit fail in a narrow window.
+                    HStack(spacing: 0) {
+                        parts(report)
+                        if hasRoom, showsJournal, hasJournal {
+                            Divider()
+                            journal(report).frame(width: 280)
+                        }
+                    }
+                    .noticesRoom($hasRoom, from: 760)
+                }
             } else {
                 LoadState(problem: report.problem, title: "Analysis unavailable", retry: load)
             }
@@ -54,13 +67,10 @@ struct ReportScreen: View {
             case .activity: ActivityView(report: report, engine: engine)
             }
         }
-        .inspector(isPresented: Binding { showsJournal && hasJournal } set: { showsJournal = $0 }) {
-            if let run = report.latestRun {
-                JournalView(report: report, engine: engine, refresh: load)
-                    .id(run.id)
-                    .inspectorColumnWidth(min: 240, ideal: 270, max: 340)
-            }
-        }
+    }
+
+    private func journal(_ report: Report) -> some View {
+        JournalView(report: report, engine: engine, draft: $journal, refresh: load).id(report.latestRun?.id)
     }
 
     private var hasJournal: Bool { report.value.map { $0.latestRun != nil && !$0.isFailed } ?? false }
@@ -78,9 +88,12 @@ struct ReportScreen: View {
             Button("Run Again", systemImage: "arrow.clockwise") { asksToRerun = true }
                 .help("Run this analysis again")
                 .disabled(isRerunning || report.value?.isRunning != false)
-            Button("Journal", systemImage: "sidebar.trailing") { showsJournal.toggle() }
-                .help(showsJournal ? "Hide the decision journal" : "Show the decision journal")
+            Button("Journal", systemImage: "sidebar.trailing") { if hasRoom { showsJournal.toggle() } else { opensJournal = true } }
+                .help(hasRoom && showsJournal ? "Hide the decision journal" : "Show the decision journal")
                 .disabled(!hasJournal)
+                .popover(isPresented: $opensJournal) {
+                    if let report = report.value { journal(report).frame(width: 320, height: 520) }
+                }
         }
     }
 
@@ -126,6 +139,7 @@ struct ReportScreen: View {
         do {
             let _: QueuedAnalysis = try await engine.call("analyses.rerun", ["id": .int(id)])
             report.clear()
+            journal = JournalDraft()
             (part, factor) = (.brief, nil)
             attempt += 1
             await app.check()

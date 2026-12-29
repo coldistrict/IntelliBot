@@ -6,6 +6,7 @@ struct MarketsScreen: View {
     @Environment(AppModel.self) private var app
     @State private var selection: String?
     @State private var showsSettings = false
+    @State private var isWide = true
     @State private var starting: String?
     @State private var problem: String?
 
@@ -19,6 +20,7 @@ struct MarketsScreen: View {
             if let problem { Notice(text: "The analysis could not start. \(problem)").padding(12) }
             if markets.showsSaved { saved } else { live }
         }
+        .noticesRoom($isWide, from: 840)
         .navigationTitle("Markets")
         .navigationSubtitle(subtitle)
         .searching($markets.typed, prompt: "Search markets")
@@ -50,7 +52,13 @@ struct MarketsScreen: View {
                 .pickerStyle(.segmented)
                 .fixedSize()
                 Spacer()
-                Button("Return Settings…") { showsSettings.toggle() }
+                Button { showsSettings.toggle() } label: {
+                    ViewThatFits {
+                        Text("Return Settings…")
+                        Label("Return Settings…", systemImage: "slider.horizontal.3").labelStyle(.iconOnly)
+                    }
+                }
+                .help("The rule for a higher chance")
                     .popover(isPresented: $showsSettings, arrowEdge: .bottom) { ReturnSettingsForm(settings: $markets.settings) }
             } else {
                 Spacer()
@@ -110,11 +118,13 @@ struct MarketsScreen: View {
                 .padding(.vertical, 4)
                 .help(row.market.title)
             }
-            .width(min: 230, ideal: 420)
+            .width(min: 230)
             TableColumn("Yes") { Text(Format.percent($0.market.yes)).fontWeight(.semibold).monospacedDigit() }.width(54)
             TableColumn("24h") { PriceChange(value: $0.market.change24H) }.width(66)
-            TableColumn("Volume 24h") { Text(Format.shortMoney($0.market.volume24H)).foregroundStyle(.secondary).monospacedDigit() }.width(76)
-            TableColumn("Liquidity") { Text(Format.shortMoney($0.market.liquidity)).foregroundStyle(.secondary).monospacedDigit() }.width(64)
+            if isWide {
+                TableColumn("Volume 24h") { Text(Format.shortMoney($0.market.volume24H)).foregroundStyle(.secondary).monospacedDigit() }.width(76)
+                TableColumn("Liquidity") { Text(Format.shortMoney($0.market.liquidity)).foregroundStyle(.secondary).monospacedDigit() }.width(64)
+            }
             TableColumn("Ends") { Text(Format.day($0.market.expiryAt)).foregroundStyle(.secondary) }.width(88)
             TableColumn("") { row in
                 HStack(spacing: 8) {
@@ -144,10 +154,10 @@ struct MarketsScreen: View {
             if row.result.qualifies, let side = row.result.side {
                 Text(markets.filter == .higherChance ? "\(side.title) pays \(Format.money(row.result.profit)) on \(Format.shortMoney(row.result.maximumLoss))"
                     : "Higher chance: \(side.title)")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Tone.caution.textColor)
             }
             switch row.market.researchEdgeSignal.status {
-            case .favorable: Text("Research edge").foregroundStyle(.green)
+            case .favorable: Text("Research edge").foregroundStyle(Tone.good.textColor)
             case .noEdge: Text("No research edge").foregroundStyle(.secondary)
             case .needsAnalysis: EmptyView()
             }

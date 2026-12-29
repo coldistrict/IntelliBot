@@ -81,5 +81,12 @@ private struct Searching: ViewModifier {
 }
 
 extension View {
+    /// Whether there is room for every column of a table.
+    func noticesRoom(_ isWide: Binding<Bool>, from width: CGFloat) -> some View {
+        // Measure the space on offer. The content must not change the answer, or it could flip back and forth.
+        frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+            .onGeometryChange(for: Bool.self) { $0.size.width >= width } action: { isWide.wrappedValue = $0 }
+    }
+
     func searching(_ text: Binding<String>, prompt: String) -> some View { modifier(Searching(text: text, prompt: prompt)) }
 }

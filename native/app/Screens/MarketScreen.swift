@@ -5,6 +5,7 @@ struct MarketScreen: View {
     let id: String
     let engine: Engine
     @Environment(AppModel.self) private var app
+    @Environment(\.openURL) private var openURL
     @State private var market = Loader<Market>()
     @State private var history = Loader<AnalysisList>()
     @State private var isStarting = false
@@ -22,7 +23,7 @@ struct MarketScreen: View {
             if let market = market.value {
                 SaveButton(market: market.bookmark)
                 if let url = webAddress(market.url) {
-                    Link(destination: url) { Label("Open on Polymarket", systemImage: "safari") }.help("Open on Polymarket")
+                    Button("Open on Polymarket", systemImage: "safari") { openURL(url) }.help("Open on Polymarket")
                 }
             }
         }

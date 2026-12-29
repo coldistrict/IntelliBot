@@ -7,6 +7,7 @@ struct NewAnalysisScreen: View {
     @State private var isStarting = false
     @State private var problem: String?
     @State private var matchProblem: String?
+    @State private var width: CGFloat = 760
     @FocusState private var isTyping: Bool
 
     var body: some View {
@@ -53,8 +54,8 @@ struct NewAnalysisScreen: View {
                 }
             }
             .formStyle(.grouped)
-            .frame(maxWidth: 760)
-            .frame(maxWidth: .infinity)
+            .contentMargins(.horizontal, max(0, (width - 760) / 2), for: .scrollContent)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             Divider()
             if let problem { Notice(text: problem).padding([.horizontal, .top], 12) }
             HStack {
