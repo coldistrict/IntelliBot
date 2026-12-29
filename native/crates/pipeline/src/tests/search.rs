@@ -326,6 +326,21 @@ fn news_is_ranked_by_its_subject_and_its_age() {
 }
 
 #[test]
+fn stories_of_the_same_moment_keep_the_order_of_the_search() {
+    let story = |at: i64| SearchSource {
+        published_at: Some(py::now() - TimeDelta::hours(1) + TimeDelta::microseconds(at)),
+        ..page(&format!("site{at}.org/a"), &format!("Bitcoin price falls, part {at}"))
+    };
+    let web = |all| match all {
+        true => Web { news: vec![], all: (0..4).map(story).collect() },
+        false => Web { news: (0..4).map(story).collect(), all: vec![] },
+    };
+    let expected: Vec<_> = (0..4).map(|at| format!("Bitcoin price falls, part {at}")).collect();
+    assert_eq!(kept(&web(false), BITCOIN), expected);
+    assert_eq!(kept(&web(true), BITCOIN), expected);
+}
+
+#[test]
 fn one_story_or_one_site_does_not_fill_the_places() {
     let story = "Iran truce holds";
     let mut news: Vec<_> =

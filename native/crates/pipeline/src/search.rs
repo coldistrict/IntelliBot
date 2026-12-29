@@ -109,7 +109,7 @@ impl Candidate {
 
     fn score(&self, topic: &Topic, now: DateTime<Utc>) -> f64 {
         let weeks = self.weeks(now);
-        match self.news_fit.filter(|_| self.is_news(now)) {
+        let score = match self.news_fit.filter(|_| self.is_news(now)) {
             // A story of today counts as much as one with every word. After a week it is half of that.
             Some(fit) => fit + weeks.map_or(0.0, |weeks| 1.0 / (1.0 + weeks)),
             // Each year costs a page as much as three words of the question are worth.
@@ -117,7 +117,9 @@ impl Candidate {
                 search_relevance(topic, &self.source)
                     - weeks.map_or(0.0, |weeks| (weeks / 52.0).min(MAX_YEARS))
             }
-        }
+        };
+        // Seconds do not decide. Pages with the same score keep the order of the search.
+        py::round(score, 4)
     }
 
     /// The page's own date is worth more than the one from the search service.
