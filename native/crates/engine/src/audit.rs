@@ -163,7 +163,7 @@ pub fn build(rule: &RuleParse, data: &RunData, market: Option<&Market>) -> Value
         );
     }
     let base = base_uncertainty(rule.template_detected);
-    let added: f64 = adjustments.iter().filter_map(|item| item["amount"].as_f64()).fold(0.0, |a, b| a + b);
+    let added = py::sum(adjustments.iter().filter_map(|item| item["amount"].as_f64()));
     let total_uncertainty = f64::clamp(base + added, 0.05, 0.40);
 
     let mut confidence = match (run.p_low, run.p_high) {

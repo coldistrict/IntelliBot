@@ -106,11 +106,11 @@ pub fn summaries(
     for row in s.query(
         "SELECT r.id, (SELECT count(*) FROM reviews WHERE analysis_run_id = r.id), \
          (SELECT count(*) FROM journal_events WHERE analysis_run_id = r.id), \
-         (SELECT coalesce(sum(estimated_cost_usd ORDER BY id), 0)::float8 FROM execution_events \
-          WHERE analysis_run_id = r.id) FROM analysis_runs r WHERE r.id = ANY($1)",
+         ARRAY(SELECT estimated_cost_usd FROM execution_events \
+          WHERE analysis_run_id = r.id ORDER BY id) FROM analysis_runs r WHERE r.id = ANY($1)",
         &[&run_ids],
     )? {
-        counts.insert(row.get(0), (row.get(1), row.get(2), row.get(3)));
+        counts.insert(row.get(0), (row.get(1), row.get(2), py::sum(row.get::<_, Vec<f64>>(3))));
     }
     let market_ids: Vec<i32> = requests.iter().filter_map(|request| request.market_id).collect();
     let titles: HashMap<i32, String> = s
@@ -490,7 +490,7 @@ pub fn ledger(s: &mut Session, request: &AnalysisRequest) -> Result<Value> {
         (None, None) => Vec::new(),
     };
     let (stages, calls): (Vec<_>, Vec<_>) = events.into_iter().partition(|event| event.event_kind == "stage");
-    let cost: f64 = calls.iter().map(|event| event.estimated_cost_usd).fold(0.0, |a, b| a + b);
+    let cost = py::sum(calls.iter().map(|event| event.estimated_cost_usd));
     let json = |events: &Vec<ExecutionEvent>| list(Some(events), |event| event.json(fields::EXECUTION_EVENT));
     Ok(json!({
         "stages": json(&stages),
