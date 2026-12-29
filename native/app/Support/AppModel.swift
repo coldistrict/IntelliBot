@@ -126,7 +126,8 @@ final class AppModel {
         guard let engine else { return }
         let queued: QueuedAnalysis = try await engine.call("analyses.create", parameters)
         open(.analysis(queued.request.id), in: destination)
-        await check()
+        // Not waited for: a list that changes while the report slides over it can stay as it was.
+        Task { await check() }
     }
 
     func analyze(market id: String) async throws {
