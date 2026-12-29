@@ -1,0 +1,18 @@
+{
+ "properties": {
+  "final_summary": {
+   "title": "Final Summary",
+   "type": "string"
+  },
+  "why_wrong_summary": {
+   "title": "Why Wrong Summary",
+   "type": "string"
+  }
+ },
+ "required": [
+  "final_summary",
+  "why_wrong_summary"
+ ],
+ "title": "BriefDraft",
+ "type": "object"
+}

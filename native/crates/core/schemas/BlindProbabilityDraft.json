@@ -1,0 +1,20 @@
+{
+ "properties": {
+  "p_yes": {
+   "maximum": 1.0,
+   "minimum": 0.0,
+   "title": "P Yes",
+   "type": "number"
+  },
+  "rationale": {
+   "title": "Rationale",
+   "type": "string"
+  }
+ },
+ "required": [
+  "p_yes",
+  "rationale"
+ ],
+ "title": "BlindProbabilityDraft",
+ "type": "object"
+}

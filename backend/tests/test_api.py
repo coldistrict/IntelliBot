@@ -314,11 +314,11 @@ def test_manual_analysis_links_existing_market(client, session_factory: sessionm
 
 def test_public_market_discovery_lists_remote_polymarket_markets(client):
     class StubPolymarketClient:
-        def discover_markets(self, *, query=None, view="popular", limit=25, offset=0):
+        def discover_markets(self, *, query=None, view="popular", limit=25, cursor=None):
             assert query is None
             assert view == "popular"
             assert limit == 2
-            assert offset == 0
+            assert cursor == "2.gamma-1"
             return MarketPage([
                 ResolvedMarketRecord(
                     polymarket_id="bitcoin-100k-2026",
@@ -357,17 +357,18 @@ def test_public_market_discovery_lists_remote_polymarket_markets(client):
                     expiry_at=None,
                     status="active",
                 ),
-            ], next_offset=3)
+            ], next_cursor="3.abc")
 
     app.dependency_overrides[get_polymarket_client] = lambda: StubPolymarketClient()
 
-    response = client.get("/api/markets/discover?view=popular&limit=2")
+    response = client.get("/api/markets/discover?view=popular&limit=2&cursor=2.gamma-1")
 
     assert response.status_code == 200
+    assert client.get("/api/markets/discover?cursor=not-a-cursor").status_code == 422
     payload = response.json()
     assert payload["total"] == 2
     assert payload["has_more"] is True
-    assert payload["next_offset"] == 3
+    assert payload["next_cursor"] == "3.abc"
     assert payload["items"][0]["polymarket_id"] == "bitcoin-100k-2026"
     assert payload["items"][0]["category"] == "Crypto"
     assert payload["items"][0]["featured"] is True
@@ -474,7 +475,7 @@ def test_public_market_discovery_surfaces_verified_research_edge_signal(
         analysis_id = request.id
 
     class StubPolymarketClient:
-        def discover_markets(self, *, query=None, view="popular", limit=25, offset=0):
+        def discover_markets(self, *, query=None, view="popular", limit=25, cursor=None):
             return MarketPage([
                 ResolvedMarketRecord(
                     polymarket_id="filing-by-friday",

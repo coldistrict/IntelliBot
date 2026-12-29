@@ -1356,8 +1356,8 @@ export interface components {
             has_more: boolean;
             /** Items */
             items: components["schemas"]["PublicMarketResponse"][];
-            /** Next Offset */
-            next_offset?: number | null;
+            /** Next Cursor */
+            next_cursor?: string | null;
             /** Total */
             total: number;
         };
@@ -1504,6 +1504,8 @@ export interface components {
             analysis_run_id: number;
             /** Blind Brier */
             blind_brier?: number | null;
+            /** Blind Prompt Version */
+            blind_prompt_version?: string | null;
             confidence_label: components["schemas"]["ConfidenceLabelEnum"] | null;
             /** Direction Hit */
             direction_hit: boolean | null;
@@ -1634,6 +1636,8 @@ export interface components {
         ScoreboardSummary: {
             /** Avg Blind Brier */
             avg_blind_brier?: number | null;
+            /** Avg Earlier Blind Brier */
+            avg_earlier_blind_brier?: number | null;
             /** Avg Market Brier */
             avg_market_brier: number | null;
             /** Avg Model Brier */
@@ -1656,6 +1660,11 @@ export interface components {
              * @default 0
              */
             distinct_markets: number;
+            /**
+             * Earlier Blind Runs
+             * @default 0
+             */
+            earlier_blind_runs: number;
             /** Head To Head Market Brier */
             head_to_head_market_brier: number | null;
             /** Head To Head Model Brier */
@@ -2363,7 +2372,7 @@ export interface operations {
                 q?: string | null;
                 view?: string;
                 limit?: number;
-                offset?: number;
+                cursor?: string | null;
             };
             header?: never;
             path?: never;

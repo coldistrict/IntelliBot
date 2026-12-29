@@ -75,7 +75,7 @@ class PublicMarketListResponse(BaseModel):
     items: list[PublicMarketResponse]
     total: int
     has_more: bool = False
-    next_offset: int | None = None
+    next_cursor: str | None = None
 
 
 class MarketPricePointResponse(BaseModel):

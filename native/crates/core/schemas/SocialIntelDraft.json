@@ -1,0 +1,167 @@
+{
+ "$defs": {
+  "ConsensusLabelEnum": {
+   "enum": [
+    "bullish",
+    "bearish",
+    "mixed",
+    "unclear"
+   ],
+   "title": "ConsensusLabelEnum",
+   "type": "string"
+  },
+  "ConsensusStrengthEnum": {
+   "enum": [
+    "weak",
+    "medium",
+    "strong"
+   ],
+   "title": "ConsensusStrengthEnum",
+   "type": "string"
+  },
+  "NarrativePhaseEnum": {
+   "enum": [
+    "fresh",
+    "emerging",
+    "crowded",
+    "priced_in"
+   ],
+   "title": "NarrativePhaseEnum",
+   "type": "string"
+  },
+  "SourceTierEnum": {
+   "enum": [
+    "official_primary",
+    "official_statement",
+    "expert_analysis",
+    "premium_news",
+    "reputable_news",
+    "official_social",
+    "high_trust_social",
+    "reporter_social",
+    "generic_social"
+   ],
+   "title": "SourceTierEnum",
+   "type": "string"
+  },
+  "TrustedSocialPostDraft": {
+   "properties": {
+    "handle": {
+     "title": "Handle",
+     "type": "string"
+    },
+    "display_name": {
+     "title": "Display Name",
+     "type": "string"
+    },
+    "post_url": {
+     "title": "Post Url",
+     "type": "string"
+    },
+    "post_timestamp": {
+     "format": "date-time",
+     "title": "Post Timestamp",
+     "type": "string"
+    },
+    "account_category": {
+     "title": "Account Category",
+     "type": "string"
+    },
+    "trust_tier": {
+     "$ref": "#/$defs/SourceTierEnum"
+    },
+    "trust_confidence": {
+     "title": "Trust Confidence",
+     "type": "number"
+    },
+    "relevance_reason": {
+     "title": "Relevance Reason",
+     "type": "string"
+    },
+    "trust_reason": {
+     "title": "Trust Reason",
+     "type": "string"
+    },
+    "post_summary": {
+     "title": "Post Summary",
+     "type": "string"
+    },
+    "possible_facts": {
+     "items": {
+      "type": "string"
+     },
+     "title": "Possible Facts",
+     "type": "array"
+    },
+    "citation_urls": {
+     "items": {
+      "type": "string"
+     },
+     "title": "Citation Urls",
+     "type": "array"
+    }
+   },
+   "required": [
+    "handle",
+    "display_name",
+    "post_url",
+    "post_timestamp",
+    "account_category",
+    "trust_tier",
+    "trust_confidence",
+    "relevance_reason",
+    "trust_reason",
+    "post_summary"
+   ],
+   "title": "TrustedSocialPostDraft",
+   "type": "object"
+  }
+ },
+ "properties": {
+  "consensus_label": {
+   "$ref": "#/$defs/ConsensusLabelEnum"
+  },
+  "consensus_strength": {
+   "$ref": "#/$defs/ConsensusStrengthEnum"
+  },
+  "narrative_phase": {
+   "$ref": "#/$defs/NarrativePhaseEnum"
+  },
+  "summary": {
+   "title": "Summary",
+   "type": "string"
+  },
+  "key_themes": {
+   "items": {
+    "type": "string"
+   },
+   "title": "Key Themes",
+   "type": "array"
+  },
+  "trusted_accounts_count": {
+   "title": "Trusted Accounts Count",
+   "type": "integer"
+  },
+  "broad_posts_sampled": {
+   "title": "Broad Posts Sampled",
+   "type": "integer"
+  },
+  "trusted_posts": {
+   "items": {
+    "$ref": "#/$defs/TrustedSocialPostDraft"
+   },
+   "title": "Trusted Posts",
+   "type": "array"
+  }
+ },
+ "required": [
+  "consensus_label",
+  "consensus_strength",
+  "narrative_phase",
+  "summary",
+  "trusted_accounts_count",
+  "broad_posts_sampled"
+ ],
+ "title": "SocialIntelDraft",
+ "type": "object"
+}

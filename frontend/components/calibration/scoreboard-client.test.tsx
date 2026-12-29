@@ -55,6 +55,7 @@ const emptyScoreboard: CalibrationScoreboard = {
     user_before_runs: 0,
     user_after_runs: 0,
     blind_runs: 0,
+    earlier_blind_runs: 0,
   },
   buckets: [],
   template_slices: [],
@@ -180,7 +181,24 @@ describe("ScoreboardClient", () => {
     expect(screen.queryByText(/Model is beating the market price/)).not.toBeInTheDocument();
     expect(screen.getByText("YES @ 50%")).toBeInTheDocument();
     expect(screen.getByText("Pending market")).toBeInTheDocument();
-    expect(screen.getByText("Won market").closest("a")).toHaveAttribute("href", "/analyses/11");
+    expect(screen.getByText("Won market").closest("a")).toHaveAttribute("href", "/analyses/view?id=11");
+  });
+
+  it("shows earlier blind reads in their own row only when some exist", async () => {
+    vi.mocked(fetchCalibrationScoreboard).mockResolvedValue(populatedScoreboard);
+    const first = render(<ScoreboardClient />);
+    expect(await screen.findByText("Model · blind read")).toBeInTheDocument();
+    expect(screen.queryByText("Model · earlier blind read")).not.toBeInTheDocument();
+    first.unmount();
+
+    vi.mocked(fetchCalibrationScoreboard).mockResolvedValue({
+      ...populatedScoreboard,
+      summary: { ...populatedScoreboard.summary, earlier_blind_runs: 1, avg_earlier_blind_brier: 0.0484 },
+    });
+    render(<ScoreboardClient />);
+    const row = (await screen.findByText("Model · earlier blind read")).parentElement;
+    expect(row).toHaveTextContent("0.048");
+    expect(row).toHaveTextContent("1 run");
   });
 
   it("declares a verdict only with enough head-to-head runs and a real delta", async () => {

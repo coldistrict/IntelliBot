@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -41,6 +42,9 @@ class TavilyClient:
             "include_domains": include_domains or [],
             "include_answer": False,
             "search_depth": "advanced",
+            # General searches omit dates unless asked. Without one, an old
+            # article is weighted by when it was fetched.
+            "include_published_date": True,
         }
         headers = {
             "Authorization": f"Bearer {self.api_key}",
@@ -80,9 +84,14 @@ class TavilyClient:
         if not value or not isinstance(value, str):
             return None
         try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00"))
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
         except ValueError:
-            return None
+            try:
+                # Tavily sends dates such as "Tue, 11 Mar 2025 17:00:00 GMT".
+                parsed = parsedate_to_datetime(value)
+            except ValueError:
+                return None
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
     @staticmethod
     def _classify_source_tier(url: str) -> SourceTierEnum:

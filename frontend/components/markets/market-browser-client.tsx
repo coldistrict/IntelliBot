@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Bookmark, ChevronDown, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
 import { createManualAnalysis, fetchPublicMarkets, PublicMarket } from "@/lib/api";
+import { analysisPath, marketPath } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 import { DataState } from "@/components/ui/data-state";
 import { Panel } from "@/components/ui/panel";
@@ -55,18 +56,18 @@ function ReturnFilters({ settings, change }: { settings: ReturnSettings; change:
   );
 }
 
-export function MarketBrowserClient({ initialQuery = "", initialView = "trending" }: {
-  initialQuery?: string; initialView?: string;
-}) {
+export function MarketBrowserClient() {
   const router = useRouter();
+  // The address holds the view and the search, so Back, reload and shared links all agree.
+  const address = useSearchParams();
+  const query = (address.get("q") ?? "").slice(0, 200).trim();
+  const view = views.find(([key]) => key === address.get("view"))?.[0] ?? "trending";
   const bookmarks = useSavedMarkets();
-  const [view, setView] = useState(views.find(([key]) => key === initialView)?.[0] ?? "trending");
-  const [input, setInput] = useState(initialQuery);
-  const [query, setQuery] = useState(initialQuery);
+  const [input, setInput] = useState(query);
   const [signal, setSignal] = useState<Signal>("all");
   const [settings, setSettings] = useState(DEFAULT_RETURN_SETTINGS);
   const [items, setItems] = useState<PublicMarket[]>([]);
-  const [next, setNext] = useState<number | null>(null);
+  const [next, setNext] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -76,11 +77,17 @@ export function MarketBrowserClient({ initialQuery = "", initialView = "trending
   const generation = useRef(0);
   const saved = view === "saved" && !query;
 
-  useEffect(() => {
+  function show(nextView: string, nextQuery: string) {
     const params = new URLSearchParams();
-    if (query) params.set("q", query);
-    if (view !== "trending") params.set("view", view);
+    if (nextQuery) params.set("q", nextQuery);
+    if (nextView !== "trending") params.set("view", nextView);
     window.history.replaceState(null, "", "/markets" + (params.size ? "?" + params : ""));
+    setInput(nextQuery);
+  }
+
+  useEffect(() => { setInput(query); setSignal("all"); }, [query, view]);
+
+  useEffect(() => {
     const request = ++generation.current;
     setItems([]);
     setNext(null);
@@ -92,7 +99,7 @@ export function MarketBrowserClient({ initialQuery = "", initialView = "trending
       .then((page) => {
         if (request !== generation.current) return;
         setItems(page.items);
-        setNext(page.has_more ? page.next_offset ?? page.items.length : null);
+        setNext(page.next_cursor ?? null);
       })
       .catch((err) => { if (request === generation.current) setError(err.message); })
       .finally(() => { if (request === generation.current) setLoading(false); });
@@ -105,10 +112,10 @@ export function MarketBrowserClient({ initialQuery = "", initialView = "trending
     setLoadingMore(true);
     setError(null);
     try {
-      const page = await fetchPublicMarkets({ q: query || undefined, view, limit: PAGE_SIZE, offset: next });
+      const page = await fetchPublicMarkets({ q: query || undefined, view, limit: PAGE_SIZE, cursor: next });
       if (request !== generation.current) return;
       setItems((current) => Array.from(new Map([...current, ...page.items].map((item) => [item.polymarket_id, item])).values()));
-      setNext(page.has_more ? page.next_offset ?? next + page.items.length : null);
+      setNext(page.next_cursor ?? null);
     } catch (err) {
       if (request === generation.current) setError(err instanceof Error ? err.message : "Unable to load more markets.");
     } finally {
@@ -121,7 +128,7 @@ export function MarketBrowserClient({ initialQuery = "", initialView = "trending
     setActionError(undefined);
     try {
       const response = await createManualAnalysis({ include_premium: false, polymarket_market_id: market.polymarket_id });
-      router.push(`/analyses/${response.request.id}`);
+      router.push(analysisPath(response.request.id));
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Unable to start the analysis.");
       setAnalyzing(undefined);
@@ -133,9 +140,9 @@ export function MarketBrowserClient({ initialQuery = "", initialView = "trending
   const edge = rows.filter(({ market }) => market.research_edge_signal.status === "favorable");
   const visible = signal === "all" ? rows : signal === "higher_chance" ? higher : edge;
   const retry = () => setRevision((v) => v + 1);
-  const detailsQuery = new URLSearchParams({
+  const returnSettings = {
     stake: String(settings.stake), chance: String(settings.minimumProbability * 100), profit: String(settings.minimumProfit),
-  });
+  };
 
   return (
     <div className="space-y-5">
@@ -143,17 +150,17 @@ export function MarketBrowserClient({ initialQuery = "", initialView = "trending
         <h1 className="page-title">Markets</h1>
         <form role="search" className="flex w-full items-center gap-2 sm:w-[440px]" onSubmit={(event) => {
           event.preventDefault();
-          if (saved) setView("trending");
-          setQuery(input.trim());
+          const search = input.trim();
+          show(saved ? "trending" : view, search);
           setSignal("all");
-          if (query === input.trim()) retry();
+          if (query === search) retry();
         }}>
           <div className="relative flex-1">
             <Search size={17} className="absolute left-3 top-3 text-slateText" aria-hidden />
             <input className="field-control pl-10 pr-10" aria-label="Search" placeholder="Search markets…" maxLength={200}
               value={input} onChange={(event) => setInput(event.target.value)} />
             {(query || input) && <button aria-label="Clear" type="button" className="icon-button absolute right-1 top-[3px]"
-              onClick={() => { setInput(""); setQuery(""); }}><X size={16} /><span className="sr-only">Clear</span></button>}
+              onClick={() => show(view, "")}><X size={16} /><span className="sr-only">Clear</span></button>}
           </div>
           <button className="primary-action">Search</button>
         </form>
@@ -162,7 +169,7 @@ export function MarketBrowserClient({ initialQuery = "", initialView = "trending
         <div className="flex items-center justify-between gap-1 border-b border-line p-3 sm:p-4">
           <select aria-label="Market view" className="field-control flex-1 sm:hidden"
             value={query ? "search" : view} onChange={(event) => {
-              setView(event.target.value as typeof view); setQuery(""); setInput(""); setSignal("all");
+              show(event.target.value, ""); setSignal("all");
             }}>
             {query && <option value="search" disabled>Search results</option>}
             {views.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
@@ -171,7 +178,7 @@ export function MarketBrowserClient({ initialQuery = "", initialView = "trending
             {views.map(([value, label]) => (
               <button key={value} type="button" aria-pressed={view === value && !query}
                 className={cn("filter-chip", view === value && !query ? "filter-chip-active" : "filter-chip-idle")}
-                onClick={() => { setInput(""); setQuery(""); setView(value); setSignal("all"); }}>
+                onClick={() => { show(value, ""); setSignal("all"); }}>
                 {value === "saved" && <Bookmark size={15} />}{label}
                 {value === "saved" && bookmarks.saved.length > 0 && <span>{bookmarks.saved.length}</span>}
               </button>
@@ -186,7 +193,7 @@ export function MarketBrowserClient({ initialQuery = "", initialView = "trending
             {bookmarks.saved.map((market) => (
               <article key={market.polymarket_id} className="flex items-center gap-3 px-5 py-4">
                 <MarketImage market={market} />
-                <Link className="flex-1 text-sm font-semibold hover:text-brand" href={`/markets/${encodeURIComponent(market.polymarket_id)}`}>{market.title}</Link>
+                <Link className="flex-1 text-sm font-semibold hover:text-brand" href={marketPath(market.polymarket_id)}>{market.title}</Link>
                 <SaveMarket list={bookmarks} market={market} />
               </article>
             ))}
@@ -214,7 +221,7 @@ export function MarketBrowserClient({ initialQuery = "", initialView = "trending
               </div>
               <ReturnFilters settings={settings} change={setSettings} />
             </div>
-            <p className="px-4 pb-3 text-xs text-slateText sm:px-5">Open a market for prices and rules. Analyze starts a run that may incur API charges.</p>
+            <p className="px-4 pb-3 text-xs text-slateText sm:px-5">{view === "closing_soon" && !query && "Starts with markets closing at least two days from now. "}Open a market for prices and rules. Analyze starts a run that may incur API charges.</p>
             <p aria-live="polite" className={cn("text-xs text-slateText", query || signal !== "all" ? "px-5 pb-4" : "sr-only")}>
               {query && <span>Results for “{query}” · </span>}
               {loading ? "Loading markets" : error && !items.length ? "Market list unavailable"
@@ -232,7 +239,7 @@ export function MarketBrowserClient({ initialQuery = "", initialView = "trending
                 {visible.map(({ market, result }) => {
                   const id = market.polymarket_id;
                   const checked = market.research_edge_signal.status !== "analysis_needed";
-                  const href = `/markets/${encodeURIComponent(id)}?${detailsQuery}`;
+                  const href = marketPath(id, returnSettings);
                   return (
                     <article key={id} className="border-b border-line px-4 py-4 last:border-0 hover:bg-slate-50/60 sm:px-5">
                       <div className={cn("grid items-center gap-3 text-[13px]", columns)}>
@@ -270,7 +277,8 @@ export function MarketBrowserClient({ initialQuery = "", initialView = "trending
                 })}
               </>
             ) : !error && <DataState variant="empty" className="px-5" note={
-              items.length ? "No loaded market matches this filter." : "No markets matched this view."
+              items.length ? "No loaded market matches this filter."
+                : next != null ? "No Yes/No markets found yet. Load more to keep looking." : "No markets matched this view."
             } action={items.length ? <button onClick={() => setSignal("all")} className="text-link">Clear filter</button> : undefined} />}
             {next != null && !error && <div className="p-4 text-center">
               <button className="secondary-action" type="button" disabled={loadingMore} onClick={() => void loadMore()}>

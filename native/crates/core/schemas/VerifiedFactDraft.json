@@ -1,0 +1,35 @@
+{
+ "$defs": {
+  "VerifierStatusEnum": {
+   "enum": [
+    "supported",
+    "ambiguous",
+    "rejected"
+   ],
+   "title": "VerifierStatusEnum",
+   "type": "string"
+  }
+ },
+ "properties": {
+  "verifier_status": {
+   "$ref": "#/$defs/VerifierStatusEnum"
+  },
+  "verifier_notes": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Verifier Notes"
+  }
+ },
+ "required": [
+  "verifier_status"
+ ],
+ "title": "VerifiedFactDraft",
+ "type": "object"
+}

@@ -1,0 +1,28 @@
+[package]
+name = "ib-engine"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "ib_engine"
+crate-type = ["lib", "staticlib"]
+
+[[bin]]
+name = "intellibot-call"
+path = "src/bin/call.rs"
+
+[dependencies]
+chrono.workspace = true
+ib-core.workspace = true
+ib-pipeline.workspace = true
+ib-providers.workspace = true
+postgres.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+url = "2"
+
+[dev-dependencies]
+ib-core = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

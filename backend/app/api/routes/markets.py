@@ -119,12 +119,14 @@ def discover_markets(
         pattern="^(popular|trending|liquidity|closing_soon|newest)$",
     ),
     limit: int = Query(default=70, ge=1, le=70),
-    offset: int = Query(default=0, ge=0),
+    cursor: str | None = Query(
+        default=None, max_length=2000, pattern=r"^[0-9]{1,3}\.[A-Za-z0-9_=-]*$"
+    ),
     session: Session = Depends(get_db_session),
     client: PolymarketClient = Depends(get_polymarket_client),
 ) -> PublicMarketListResponse:
     try:
-        page = client.discover_markets(query=q, view=view, limit=limit, offset=offset)
+        page = client.discover_markets(query=q, view=view, limit=limit, cursor=cursor)
     except MarketFeedUnavailable as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     records = page.items
@@ -134,8 +136,8 @@ def discover_markets(
             _public_market_response(record, signals[record.polymarket_id]) for record in records
         ],
         total=len(records),
-        has_more=page.next_offset is not None,
-        next_offset=page.next_offset,
+        has_more=page.next_cursor is not None,
+        next_cursor=page.next_cursor,
     )
 
 

@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from threading import Event
 
 import httpx
+import pytest
 
 from app.clients.fred_client import FredClient
 from app.clients.polymarket_client import PolymarketClient, ResolvedMarketRecord
@@ -13,7 +14,7 @@ from app.models import Market, MarketPricePoint, Source
 from app.models.enums import SourceKindEnum, SourceTierEnum
 from app.services.analysis_pipeline import AnalysisProcessor, SourceContext
 from app.services.deadline_policy import deadline_uncertainty_adjustment
-from app.services.market_matching import assess_market_match
+from app.services.market_matching import assess_market_match, rank_market_matches
 from app.services import outcome_refresh_scheduler
 from app.services.outcome_refresh_scheduler import OutcomeRefreshCoordinator
 from app.services.outcome_tracker import OutcomeRefreshSummary
@@ -63,6 +64,45 @@ def test_matcher_auto_links_exact_proposition_identity():
     assert assessment.auto_link is True
     assert assessment.confidence == "high"
     assert assessment.reason_codes
+
+
+FED_RULES = (
+    "This market resolves to the change in the upper bound of the target federal funds rate set by "
+    "the Federal Open Market Committee (FOMC). Changes are rounded up to the nearest 25 (e.g. a "
+    "cut/increase of 12.5 bps is considered to be 25 bps)."
+)
+FED_TITLES = [
+    "Will the Fed decrease interest rates by 50+ bps after the January 2027 meeting?",
+    "Will the Fed decrease interest rates by 25 bps after the January 2027 meeting?",
+    "Will there be no change in Fed interest rates after the January 2027 meeting?",
+    "Will the Fed increase interest rates by 25 bps after the January 2027 meeting?",
+]
+
+
+def test_fed_market_links_to_its_own_title_and_no_sibling():
+    records = [_record(title, description=FED_RULES) for title in FED_TITLES]
+    for index, record in enumerate(records):
+        record.polymarket_id = str(index)
+    for title in FED_TITLES:
+        linked = [r.title for r in records if assess_market_match(title, r).auto_link]
+        assert linked == [title]
+        assessment, record = rank_market_matches(title, records)[0]
+        assert assessment.auto_link and record.title == title
+
+
+@pytest.mark.parametrize(
+    ("claim", "title", "reason"),
+    [
+        (FED_TITLES[0].replace("50+", "50"), FED_TITLES[0], "outcome_threshold_mismatch"),
+        (FED_TITLES[1].replace("25", "50"), FED_TITLES[1], "outcome_threshold_mismatch"),
+        (FED_TITLES[1].replace("by 25 bps ", ""), FED_TITLES[1], "outcome_threshold_missing"),
+        (FED_TITLES[2].replace("no change", "a change"), FED_TITLES[2], "outcome_threshold_missing"),
+    ],
+)
+def test_near_miss_fed_claims_still_need_a_manual_choice(claim, title, reason):
+    assessment = assess_market_match(claim, _record(title, description=FED_RULES))
+    assert assessment.auto_link is False
+    assert reason in assessment.reason_codes
 
 
 def test_contamination_and_official_source_classification():

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ChevronRight, FileText, Landmark, Scale, ScrollText, MessagesSquare } from "lucide-react";
 import { AnalysisSummary } from "@/lib/api";
+import { analysisPath } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 import { formatPercent } from "@/components/markets/market-format";
 import { Badge } from "@/components/ui/badge";
@@ -33,7 +34,7 @@ export function AnalysisRows({ items }: { items: AnalysisSummary[] }) {
         const status = active ? item.status : item.status === "failed" ? "failed" : invalid ? "invalid" : "complete";
         const date = new Date(item.updated_at);
         return (
-          <Link key={item.id} href={`/analyses/${item.id}`} prefetch={false}
+          <Link key={item.id} href={analysisPath(item.id)} prefetch={false}
             className={cn("group grid items-center gap-3 border-b border-line px-4 py-4 text-sm transition last:border-0 hover:bg-blue-50/50 sm:gap-4 sm:px-6", columns)}>
             <div className="flex min-w-0 items-center gap-3">
               <span className={cn("hidden size-9 shrink-0 place-items-center rounded-[10px] min-[420px]:grid", template.tone)}>

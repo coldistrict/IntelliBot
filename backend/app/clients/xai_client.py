@@ -13,6 +13,7 @@ from app.config.settings import get_settings
 from app.services.model_cache import get_cached_response, hash_payload, store_cached_response
 from app.models.enums import ExecutionResultModeEnum
 from app.services.analysis_execution import enforce_run_budget, record_model_call
+from app.services.parallel_calls import waiting_for_provider
 
 SchemaT = TypeVar("SchemaT", bound=BaseModel)
 
@@ -113,6 +114,9 @@ class XAIResponsesClient:
 
         payload = {
             "model": self.model,
+            # Grok 4.7 cannot turn reasoning off and defaults to "high". A run makes
+            # dozens of short judgments, so keep each one quick.
+            "reasoning": {"effort": "low"},
             "input": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
@@ -130,7 +134,8 @@ class XAIResponsesClient:
         started_at = perf_counter()
         response_payload = None
         try:
-            response_payload = self._post_json("/responses", payload)
+            with waiting_for_provider():
+                response_payload = self._post_json("/responses", payload)
             content = self._extract_output_text(response_payload)
             parsed = schema_model.model_validate_json(content)
         except Exception as exc:

@@ -15,6 +15,7 @@ import {
   saveAfterJournal,
   saveBeforeJournal,
 } from "@/lib/api";
+import { marketPath } from "@/lib/routes";
 import { AnalysisAuditDrawer } from "@/components/analysis/analysis-audit-drawer";
 import { useAnalysisDetail } from "@/components/analysis/use-analysis-detail";
 import { Badge } from "@/components/ui/badge";
@@ -685,7 +686,7 @@ export function AnalysisDetailClient({ analysisId }: AnalysisDetailClientProps) 
             <span>Last updated {formatDate(lastUpdated)}</span>
             <span>Elapsed {formatElapsed(displayedStartedAt, detail.request.completed_at)}</span>
             {!isRunning && !isFailed && <span title="Estimated from recorded model calls. Separate search charges may apply.">Estimated model cost ${(detail.request.estimated_cost_usd ?? 0).toFixed(4)}</span>}
-            {detail.market && <Link href={`/markets/${encodeURIComponent(detail.market.polymarket_id)}`} className="text-link">Open market →</Link>}
+            {detail.market && <Link href={marketPath(detail.market.polymarket_id)} className="text-link">Open market →</Link>}
           </div>
           {isRunning || isFailed ? (
             <div className="mt-4 max-w-4xl">

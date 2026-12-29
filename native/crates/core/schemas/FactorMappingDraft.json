@@ -1,0 +1,83 @@
+{
+ "$defs": {
+  "EvidenceRoleEnum": {
+   "enum": [
+    "outcome",
+    "direct_support",
+    "direct_contradiction",
+    "procedural",
+    "background",
+    "commentary",
+    "timing",
+    "sentiment"
+   ],
+   "title": "EvidenceRoleEnum",
+   "type": "string"
+  },
+  "StanceEnum": {
+   "enum": [
+    "yes",
+    "no",
+    "neutral"
+   ],
+   "title": "StanceEnum",
+   "type": "string"
+  },
+  "StrengthEnum": {
+   "enum": [
+    "strong",
+    "medium",
+    "weak"
+   ],
+   "title": "StrengthEnum",
+   "type": "string"
+  }
+ },
+ "properties": {
+  "stance": {
+   "$ref": "#/$defs/StanceEnum"
+  },
+  "strength": {
+   "$ref": "#/$defs/StrengthEnum"
+  },
+  "evidence_role": {
+   "$ref": "#/$defs/EvidenceRoleEnum"
+  },
+  "used_in_scoring": {
+   "title": "Used In Scoring",
+   "type": "boolean"
+  },
+  "exclusion_reason": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Exclusion Reason"
+  },
+  "rationale": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Rationale"
+  }
+ },
+ "required": [
+  "stance",
+  "strength",
+  "evidence_role",
+  "used_in_scoring"
+ ],
+ "title": "FactorMappingDraft",
+ "type": "object"
+}

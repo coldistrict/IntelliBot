@@ -10,6 +10,7 @@ import {
   fetchCalibrationScoreboard,
   refreshCalibrationOutcomes,
 } from "@/lib/api";
+import { analysisPath } from "@/lib/routes";
 import { Badge } from "@/components/ui/badge";
 import { DataState } from "@/components/ui/data-state";
 import { Panel } from "@/components/ui/panel";
@@ -230,6 +231,8 @@ export function ScoreboardClient() {
             {([
               ["Model · all forecasts", summary.avg_model_brier, summary.scored_runs],
               ["Model · blind read", summary.avg_blind_brier, summary.blind_runs],
+              ...(summary.earlier_blind_runs
+                ? [["Model · earlier blind read", summary.avg_earlier_blind_brier, summary.earlier_blind_runs] as const] : []),
               ["Model · head-to-head", summary.head_to_head_model_brier, summary.head_to_head_runs],
               ["Market · head-to-head", summary.head_to_head_market_brier, summary.head_to_head_runs],
               ["You · before research", summary.avg_user_before_brier, summary.user_before_runs],
@@ -357,7 +360,7 @@ export function ScoreboardClient() {
                     <tr key={row.analysis_run_id}>
                       <td className="max-w-[22rem]">
                         <Link
-                          href={`/analyses/${row.analysis_request_id}`}
+                          href={analysisPath(row.analysis_request_id)}
                           className="font-semibold text-ink underline-offset-2 hover:underline"
                         >
                           {row.title}
@@ -414,7 +417,7 @@ export function ScoreboardClient() {
             {scoreboard?.pending.map((row) => (
               <Link
                 key={row.analysis_run_id}
-                href={`/analyses/${row.analysis_request_id}`}
+                href={analysisPath(row.analysis_request_id)}
                 className="flex flex-wrap items-center justify-between gap-3 py-3 transition hover:bg-black/[0.015]"
               >
                 <div className="min-w-0">

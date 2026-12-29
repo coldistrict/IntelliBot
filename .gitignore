@@ -21,6 +21,10 @@ backend/.pytest_cache
 backend/.ruff_cache
 backend/.mypy_cache
 frontend/.next
+frontend/out
+mac/build
 frontend/node_modules
 docker-data
 /codex-scripts/
+native/target
+native/build

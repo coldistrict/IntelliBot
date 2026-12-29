@@ -139,10 +139,10 @@ def estimate_cost(
         ticks = usage.get("cost_in_usd_ticks")
         if isinstance(ticks, (str, int)) and str(ticks).isdigit():
             return int(ticks) / 10_000_000_000
-        # Fallback for Grok 4.3 and its legacy alias without reported cost.
-        input_rate, cached_rate, output_rate = 1.25, 0.20, 2.50
+        # Fallback for Grok 4.7 without reported cost.
+        input_rate, cached_rate, output_rate = 2.00, 0.50, 6.00
         if prompt_tokens >= 200_000:
-            input_rate, cached_rate, output_rate = 2.50, 0.40, 5.00
+            input_rate, cached_rate, output_rate = 4.00, 1.00, 12.00
     elif provider == "openai":
         settings = get_settings()
         input_rate = settings.openai_input_usd_per_million

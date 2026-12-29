@@ -1,0 +1,28 @@
+{
+ "$defs": {
+  "EvidenceRoleEnum": {
+   "enum": [
+    "outcome",
+    "direct_support",
+    "direct_contradiction",
+    "procedural",
+    "background",
+    "commentary",
+    "timing",
+    "sentiment"
+   ],
+   "title": "EvidenceRoleEnum",
+   "type": "string"
+  }
+ },
+ "properties": {
+  "evidence_role": {
+   "$ref": "#/$defs/EvidenceRoleEnum"
+  }
+ },
+ "required": [
+  "evidence_role"
+ ],
+ "title": "EvidenceRoleDraft",
+ "type": "object"
+}

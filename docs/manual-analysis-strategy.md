@@ -51,7 +51,7 @@ The [outcome tracker](../backend/app/services/outcome_tracker.py) checks linked 
 The [scoreboard](../backend/app/services/calibration.py) uses clean and warning snapshots. Unlinked forecasts have no market outcome to score. Eligible repeated attempts count separately, which can give a frequently revisited market more influence.
 
 - **Brier score** is the mean squared difference between the probability of Yes and the outcome (1 for Yes, 0 for No). For the train opening on time, `(0.6178 - 1)² ≈ 0.1461`. A constant 50% forecast scores 0.25. Smaller is better.
-- **Head-to-head** compares the same resolved attempts with both a forecast and an original midpoint. The all-forecasts and blind rows use their own available estimates. Check the sample sizes.
+- **Head-to-head** compares the same resolved attempts with both a forecast and an original midpoint. The all-forecasts and blind rows use their own available estimates. [Earlier versions of the blind read](BLIND_READ.md) have a separate row. Check the sample sizes.
 - **You** uses the last saved entry of each type per attempt. The before entry supplies a probability. The after entry represents a Yes or No decision as 1 or 0. No bet is omitted. Journal entries are self-reported and can be added after reading the report.
 - **Direction** checks which side of 50% the point estimate fell on. Ties are skipped. **Virtual P&L** models a $100 stake on each eligible lean at its saved ask. A win returns $100 divided by the entry price, including the stake. A loss costs $100. There are no fills, fees or slippage in this simulation.
 

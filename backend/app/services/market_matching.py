@@ -63,10 +63,13 @@ def _jurisdictions(text: str) -> set[str]:
     }
 
 
-def _thresholds(text: str) -> set[int]:
+def _thresholds(text: str) -> set[str]:
+    # "50+ bps" and "50 bps" are separate outcomes, so keep the plus sign.
     return {
-        int(value)
-        for value in re.findall(r"\b(\d{1,4})\s*\+?\s*(?:bps|basis points?)\b", text.lower())
+        value + plus
+        for value, plus in re.findall(
+            r"\b(\d{1,4})\s*(\+?)\s*(?:bps|basis points?)\b", text.lower()
+        )
     }
 
 
@@ -101,7 +104,12 @@ def assess_market_match(claim: str, record: ResolvedMarketRecord) -> MatchAssess
         score_value -= 0.12
 
     claim_thresholds = _thresholds(claim)
-    candidate_thresholds = _thresholds(candidate_text)
+    # Fed rules explain rounding with example figures that are not this market's
+    # outcome. Trust the title first. Use the rules only to catch a threshold that
+    # a differently worded claim leaves out.
+    candidate_thresholds = _thresholds(record.title)
+    if not candidate_thresholds and _normalized(claim) != _normalized(record.title):
+        candidate_thresholds = _thresholds(candidate_text)
     if candidate_thresholds and not claim_thresholds:
         reasons.append("outcome_threshold_missing")
         disqualified = True

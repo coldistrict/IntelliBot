@@ -7,7 +7,7 @@
     },
     "build": {
       "dependsOn": ["^build"],
-      "outputs": []
+      "outputs": ["out/**"]
     },
     "typecheck": {
       "dependsOn": ["^typecheck"],

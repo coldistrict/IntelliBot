@@ -1,0 +1,16 @@
+[package]
+name = "ib-pipeline"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+chrono.workspace = true
+ib-core.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+ib-core = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

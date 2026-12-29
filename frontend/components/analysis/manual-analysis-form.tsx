@@ -7,6 +7,7 @@ import { ArrowRight, ChevronDown, FileText, Hash, Link2, Search, SlidersHorizont
 import {
   createManualAnalysis, fetchMarketLinkCandidates, ManualAnalysisPayload, MarketLinkCandidate,
 } from "@/lib/api";
+import { analysisPath } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 import { Panel } from "@/components/ui/panel";
 import { templates } from "./analysis-rows";
@@ -94,7 +95,7 @@ export function ManualAnalysisForm() {
     if (claim && (skipLink || (candidates.length > 0 && !selected))) payload.skip_market_lookup = true;
     try {
       const result = await createManualAnalysis(payload);
-      router.push(`/analyses/${result.request.id}`);
+      router.push(analysisPath(result.request.id));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to start the analysis.");
       setSubmitting(false);

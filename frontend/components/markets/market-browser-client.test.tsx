@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MarketBrowserClient } from "@/components/markets/market-browser-client";
@@ -12,11 +12,27 @@ import {
 
 const push = vi.fn();
 
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({
-    push,
-  }),
-}));
+// Next keeps useSearchParams in step with history.replaceState. Do the same here.
+vi.mock("next/navigation", async () => {
+  const { useMemo, useSyncExternalStore } = await import("react");
+  const listeners = new Set<() => void>();
+  const replaceState = window.history.replaceState.bind(window.history);
+  window.history.replaceState = (...args) => {
+    replaceState(...args);
+    listeners.forEach((listener) => listener());
+  };
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  };
+  return {
+    useRouter: () => ({ push }),
+    useSearchParams: () => {
+      const search = useSyncExternalStore(subscribe, () => window.location.search);
+      return useMemo(() => new URLSearchParams(search), [search]);
+    },
+  };
+});
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
@@ -67,6 +83,7 @@ const market = {
 describe("MarketBrowserClient", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.history.replaceState(null, "", "/markets");
     vi.mocked(fetchPublicMarkets).mockResolvedValue({ items: [market], total: 1, has_more: false });
     vi.mocked(fetchPublicMarket).mockResolvedValue(market);
     vi.mocked(createManualAnalysis).mockResolvedValue({
@@ -114,7 +131,7 @@ describe("MarketBrowserClient", () => {
         include_premium: false,
         polymarket_market_id: "fed-cut-june-2026",
       });
-      expect(push).toHaveBeenCalledWith("/analyses/99");
+      expect(push).toHaveBeenCalledWith("/analyses/view?id=99");
     });
   });
 
@@ -151,6 +168,26 @@ describe("MarketBrowserClient", () => {
         view: "trending",
         limit: 70,
       });
+    });
+  });
+
+  it("keeps the view and search in the address and follows it when it changes", async () => {
+    render(<MarketBrowserClient />);
+    await screen.findByText("Will the Fed cut rates by June 2026?");
+    fireEvent.click(screen.getByRole("button", { name: "Popular" }));
+    fireEvent.change(screen.getByLabelText("Search", { exact: true }), { target: { value: " fed " } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(window.location.search).toBe("?q=fed&view=popular");
+    fireEvent.click(screen.getByRole("button", { name: "Research edge only" }));
+
+    // The Markets link in the header opens the plain address.
+    act(() => window.history.replaceState(null, "", "/markets"));
+
+    expect(screen.getByLabelText("Search", { exact: true })).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Trending" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "All markets" })).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => {
+      expect(fetchPublicMarkets).toHaveBeenLastCalledWith({ q: undefined, view: "trending", limit: 70 });
     });
   });
 
@@ -216,7 +253,7 @@ describe("MarketBrowserClient", () => {
     expect(screen.getByText("60%")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Review the research" })).toHaveAttribute(
       "href",
-      "/analyses/44",
+      "/analyses/view?id=44",
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Research edge only" }));
@@ -255,17 +292,28 @@ describe("MarketBrowserClient", () => {
     const first = render(<MarketBrowserClient />);
     fireEvent.click(await screen.findByRole("button", { name: "Save market" }));
     first.unmount();
-    render(<MarketBrowserClient initialView="saved" />);
+    window.history.replaceState(null, "", "/markets?view=saved");
+    render(<MarketBrowserClient />);
     expect(await screen.findByText(market.title)).toBeInTheDocument();
     expect(localStorage.getItem("copilot.saved-markets.v1")).not.toContain("yes_bid");
     fireEvent.click(screen.getByRole("button", { name: "Remove from saved markets" }));
     expect(screen.getByText("No saved markets")).toBeInTheDocument();
   });
 
-  it("loads more markets with the next offset and appends results", async () => {
+  it("says more can be loaded when a page has no Yes/No markets", async () => {
+    vi.mocked(fetchPublicMarkets).mockResolvedValueOnce({ items: [], total: 0, has_more: true, next_cursor: "0.abc" });
+    window.history.replaceState(null, "", "/markets?view=closing_soon");
+    render(<MarketBrowserClient />);
+    expect(await screen.findByText(/Load more to keep looking/)).toBeInTheDocument();
+    expect(screen.queryByText("No markets matched this view.")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /load more/i })).toBeInTheDocument();
+    expect(screen.getByText(/closing at least two days from now/)).toBeInTheDocument();
+  });
+
+  it("loads more markets with the next cursor and appends results", async () => {
     const secondMarket = { ...market, polymarket_id: "btc-100k", title: "Bitcoin above 100k?" };
     vi.mocked(fetchPublicMarkets)
-      .mockResolvedValueOnce({ items: [market], total: 2, has_more: true, next_offset: 3 })
+      .mockResolvedValueOnce({ items: [market], total: 2, has_more: true, next_cursor: "3.abc" })
       .mockResolvedValueOnce({ items: [secondMarket], total: 2, has_more: false });
 
     render(<MarketBrowserClient />);
@@ -279,7 +327,7 @@ describe("MarketBrowserClient", () => {
         q: undefined,
         view: "trending",
         limit: 70,
-        offset: 3,
+        cursor: "3.abc",
       });
     });
     expect(await screen.findByText("Bitcoin above 100k?")).toBeInTheDocument();
@@ -337,7 +385,7 @@ describe("MarketDetailClient", () => {
         include_premium: false,
         polymarket_market_id: "fed-cut-june-2026",
       });
-      expect(push).toHaveBeenCalledWith("/analyses/101");
+      expect(push).toHaveBeenCalledWith("/analyses/view?id=101");
     });
   });
 
@@ -440,7 +488,7 @@ describe("MarketDetailClient", () => {
       });
     });
     const priorLink = screen.getByText("complete").closest("a");
-    expect(priorLink).toHaveAttribute("href", "/analyses/42");
+    expect(priorLink).toHaveAttribute("href", "/analyses/view?id=42");
   });
 
   it("disables analysis and return checks for a saved snapshot", async () => {
