@@ -37,7 +37,10 @@ impl PageReader for WebPages {
 /// One line per paragraph, heading and list item. `None` for text that is not a web page.
 pub fn main_text(html: &str) -> Option<String> {
     let page = Page::parse(html);
-    if !page.elements.iter().any(|element| matches!(element.tag.as_str(), "body" | "p" | "div" | "article")) {
+    if !page.elements[1..]
+        .iter()
+        .any(|element| element.tag == "p" || CONTAINERS.contains(&element.tag.as_str()))
+    {
         return None;
     }
     let main = page.main_element();
