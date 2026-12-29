@@ -14,9 +14,21 @@ Follow [Run locally](../README.md#run-locally) in a new checkout. The example co
 
 The health route checks the server process. Open **History** to check database access. If the desk reports a feed outage, check the public network connection separately. A new installation has no saved forecasts or demo data.
 
-Stop the app with Ctrl+C. Stop PostgreSQL with `docker compose stop postgres`. To return, run `docker compose up -d --wait postgres`, then `make start`. After pulling updates, repeat the dependency and migration commands before starting the app.
+Stop the app with Ctrl+C. Stop PostgreSQL with `docker compose stop postgres`. To return, run `docker compose up -d --wait postgres`, then `make start`. You can also [run PostgreSQL without Docker](#postgresql-without-docker). After pulling updates, repeat the dependency and migration commands before starting the app.
 
 To change the code, run `pnpm dev` instead. It reloads the pages on port 3000 and the API on port 8000. Stop `make start` first, because each one runs its own analysis worker.
+
+## PostgreSQL without Docker
+
+The app needs a PostgreSQL 16 server and does not care who runs it. On a Mac, Homebrew's uses far less memory than Docker Desktop.
+
+1. Run `brew install postgresql@16`.
+2. In `/opt/homebrew/var/postgresql@16/postgresql.conf`, set `port = 5433`, `timezone = 'UTC'` and `wal_sync_method = fsync_writethrough`. The other port keeps Docker's database usable. The last setting makes macOS write each save to the disk itself. Homebrew lets local programs connect without a password. To require one, replace `trust` with `scram-sha-256` on the `host` lines of `pg_hba.conf` in the same folder.
+3. Run `brew services start postgresql@16`. It also starts at login.
+4. Create the user and database named in `.env`, and change the port in `DATABASE_URL` to 5433. Leave `POSTGRES_PORT` alone, because only Compose reads it.
+5. Run `pnpm --filter backend db:upgrade` for a new database, or restore a `pg_dump` of the old one.
+
+`docker compose` and `make db-up` still control only the Docker database. To go back to it, start it and change the port in `DATABASE_URL` back to 5432. Research saved in one database does not appear in the other.
 
 ## Mac app
 
