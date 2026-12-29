@@ -53,6 +53,7 @@ Swift screens  ──  two C functions, JSON  ──  Rust core  ──  Postgre
 | --- | --- |
 | Rust tests, ported from `backend/tests` | `cd native && cargo test --workspace` |
 | Swift logic tests | `native/test-app.sh` |
+| Both, with formatting and lint | `make native-test` |
 | Every read answer, on one database | `native/tools/compare_reads.py` with `DATABASE_URL` set to a copy |
 | Whole analyses on the same canned replies, including every request sent | `native/tools/compare_runs.py`, see below |
 
@@ -71,6 +72,17 @@ screen's answer and every request sent. Useful options:
 Two differences are expected and hidden by the tool: Rust writes some times in UTC instead of local
 time, and Python uses up a document number for a page that it then throws away.
 
+Other known differences, which these runs do not show:
+
+- The page reader keeps similar but not identical text on real web pages. On ten pages it was not
+  tuned on, it scored 0.80 of 1 for word overlap with Trafilatura.
+- The app ignores the Mac's own proxy settings and uses one proxy for http and https.
+- Error messages from FRED never contain the address, which holds the key.
+- Pages over 10 MB or slower than 20 seconds are given up.
+
+The report's audit math, display summary and progress have no Rust unit tests of their own. The two
+comparison tools cover them.
+
 ## Feature checklist
 
 Tick a line only after it worked in the native window.
@@ -82,7 +94,7 @@ Tick a line only after it worked in the native window.
 **Markets**
 - [x] Browse, search, sort and filter live markets, load more, save
 - [x] High-chance return card and research edge signal
-- [x] Market detail: prices, chart, rules, past analyses, Analyze, open on Polymarket
+- [x] Market detail: prices, chart, rules, past analyses, Analyze
 
 **New analysis**
 - [x] Claim, address or market, template, options, match preview and explicit choice
@@ -101,7 +113,15 @@ Tick a line only after it worked in the native window.
 - [ ] Typing and saving a key in Settings, then Quit and Reopen. The Keychain code passed a direct test with made-up values
 - [x] Quit warning during an analysis
 - [x] Clear message and retry when the database is not running
-- [ ] Outside links open in the default browser. Written, not clicked yet
+- [ ] Outside links, Open on Polymarket included, open in the default browser. Written, not clicked yet
 - [x] Log file and Show Log
 - [x] Interrupted analyses continue, scheduled outcome checks run
-- [x] Limits on calls, tokens, cost and time
+- [x] Limits on calls, tokens, cost and time. The call limit was seen in the window, the others only in the comparison runs
+
+Everything ticked was used in the app's own window, with canned providers and a disposable database.
+
+### Not checked in the window
+
+- An analysis with real, paid providers.
+- VoiceOver, right-click menus, reading values off the chart with the pointer, and the list of trusted posts.
+- The notice shown when a market comes from a saved snapshot.

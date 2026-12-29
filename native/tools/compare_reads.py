@@ -60,8 +60,6 @@ def scrub(value: object, key: str = "") -> object:
         return [scrub(item) for item in value]
     if key in ("last_updated_at", "refreshed_at") and isinstance(value, str):
         return "now" if datetime.fromisoformat(value) >= START else value
-    if key == "days_remaining" and isinstance(value, float):
-        return round(value, 1)
     return value
 
 
@@ -78,6 +76,8 @@ def differences(left: object, right: object, path: str = "") -> list[str]:
         return [d for i, pair in enumerate(zip(left, right)) for d in differences(*pair, f"{path}[{i}]")]
     if left == right and type(left) is type(right):
         return []
+    if path.endswith("days_remaining") and isinstance(left, float) and isinstance(right, float) and abs(left - right) < 0.01:
+        return []  # The programs answer a few seconds apart.
     return [f"{path}: Python {str(left)[:200]!r}, Rust {str(right)[:200]!r}"]
 
 
