@@ -141,3 +141,14 @@ import Testing
         #expect(try item("grok", "error", "unavailable").badge.text == "Needs attention")
     }
 }
+
+@Suite struct BackupTests {
+    @Test func saysWhenTheLastCopyWasMade() throws {
+        let backup: Backup = try Sample.read([
+            "main": ["folder": "/tmp/a", "copies": 2, "last_at": "2026-12-29T11:08:12Z", "last_analyses": 58],
+            "second": ["folder": "/tmp/b", "copies": 0, "last_at": NSNull(), "last_analyses": NSNull()], "problem": NSNull(),
+        ])
+        #expect(backup.main.last.contains("Dec 29, 2026") && backup.main.last.hasSuffix("58 analyses"))
+        #expect(backup.second?.last == "None yet" && backup.problem == nil)
+    }
+}

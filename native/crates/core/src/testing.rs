@@ -30,6 +30,12 @@ pub struct TestDb {
 impl TestDb {
     /// An empty database with the current tables. It is removed when this value is dropped.
     pub fn new() -> Self {
+        let db = Self::without_tables();
+        db.database.prepare().expect("the tables");
+        db
+    }
+
+    pub fn without_tables() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let name = format!("ib_test_{}_{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
         let mut admin = Client::connect(&server(), NoTls).expect("a PostgreSQL server for tests");
@@ -37,7 +43,6 @@ impl TestDb {
             .batch_execute(&format!("CREATE DATABASE {name} TEMPLATE template0 STRATEGY file_copy"))
             .expect("a new test database");
         let database = Database::new(&url(&name)).expect("a valid address");
-        database.prepare().expect("the tables");
         Self { name, database }
     }
 

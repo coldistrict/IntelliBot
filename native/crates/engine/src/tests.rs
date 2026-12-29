@@ -13,6 +13,7 @@ use crate::Engine;
 use crate::analyses::Analyses;
 use crate::dispatch::{Dispatcher, Work};
 
+mod backups;
 mod saved_answers;
 
 /// The engine's analysis part, with a worker that does `work` instead of research.

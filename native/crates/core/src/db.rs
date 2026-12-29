@@ -1,9 +1,14 @@
 //! PostgreSQL connections. A `Session` behaves like the Python one: the first statement
 //! opens a transaction, and only `commit` keeps the changes.
 
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+use std::process::Command;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use postgres::config::Host;
 use postgres::types::ToSql;
 use postgres::{Client, Config, NoTls, Row};
 
@@ -48,6 +53,37 @@ impl Database {
             _ => Error::Unavailable("The database is not running.".into()),
         })?;
         Ok(Session { client: Some(client), open: false, database: self.clone() })
+    }
+
+    pub fn name(&self) -> &str {
+        self.config.get_dbname().or(self.config.get_user()).unwrap_or_default()
+    }
+
+    /// One of PostgreSQL's own programs, set to use this database. The password goes through
+    /// the environment, because every program can read another one's command line.
+    pub fn tool(&self, program: &Path) -> Command {
+        let mut command = Command::new(program);
+        command.env("PGDATABASE", self.name()).env("PGCONNECT_TIMEOUT", "5");
+        // In `localhost/name?host=/tmp` the last host counts, as it does for these programs.
+        if let Some(host) = self.config.get_hosts().last() {
+            command.env(
+                "PGHOST",
+                match host {
+                    Host::Tcp(name) => OsStr::new(name),
+                    Host::Unix(folder) => folder.as_os_str(),
+                },
+            );
+        }
+        if let Some(port) = self.config.get_ports().last() {
+            command.env("PGPORT", port.to_string());
+        }
+        if let Some(user) = self.config.get_user() {
+            command.env("PGUSER", user);
+        }
+        if let Some(password) = self.config.get_password() {
+            command.env("PGPASSWORD", OsStr::from_bytes(password));
+        }
+        command
     }
 
     /// Create the tables in an empty database. Refuse one that another version set up.

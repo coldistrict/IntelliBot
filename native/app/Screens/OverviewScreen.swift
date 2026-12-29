@@ -6,12 +6,16 @@ struct OverviewScreen: View {
     @Environment(AppModel.self) private var app
     @State private var trending = Loader<[Market]>()
     @State private var recent = Loader<AnalysisList>()
+    @State private var backup = Loader<Backup>()
     @State private var chosen: String?
     @State private var typed = ""
 
     var body: some View {
         GeometryReader { space in
             Page(width: 1240) {
+                if let problem = backup.value?.problem {
+                    Notice(text: problem, tone: .caution) { await loadBackup("backup.run") }
+                }
                 markets(isWide: space.size.width > 820)
                 analyses
             }
@@ -22,6 +26,7 @@ struct OverviewScreen: View {
         .onSubmit(of: .search) { app.showMarkets(searching: typed) }
         .refreshing("markets", every: 60, loadMarkets)
         .refreshing("analyses", every: 15, loadAnalyses)
+        .refreshing("backup", every: 60) { await loadBackup("backup.status") }
     }
 
     private var state: String {
@@ -37,6 +42,8 @@ struct OverviewScreen: View {
             return featured(list.items)
         }
     }
+
+    private func loadBackup(_ method: String) async { await backup.load { try await engine.call(method) } }
 
     private func loadAnalyses() async {
         await recent.load { try await engine.call("analyses.list", ["limit": 6]) }

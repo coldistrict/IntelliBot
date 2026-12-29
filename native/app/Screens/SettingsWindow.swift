@@ -8,6 +8,7 @@ struct SettingsWindow: View {
             Tab("API Keys", systemImage: "key") { KeysPane() }
             Tab("Providers", systemImage: "powerplug") { pane { ProvidersPane(engine: $0) } }
             Tab("Billing", systemImage: "creditcard") { pane { BillingPane(engine: $0) } }
+            Tab("Backup", systemImage: "externaldrive.badge.timemachine") { pane { BackupPane(engine: $0) } }
         }
         .frame(width: 560, height: 480)
     }
@@ -189,5 +190,80 @@ private struct BillingPane: View {
 
     private func load(refresh: Bool = false) async {
         await billing.load { try await engine.call("providers.billing", ["refresh": refresh ? true : nil]) }
+    }
+}
+
+private struct BackupPane: View {
+    let engine: Engine
+    @Environment(AppModel.self) private var app
+    @State private var backup = Loader<Backup>()
+
+    var body: some View {
+        Form {
+            if let backup = backup.value {
+                if let problem = backup.problem ?? self.backup.problem {
+                    Notice(text: problem) { await load("backup.run") }
+                }
+                Section {
+                    LabeledContent("Last backup", value: backup.main.last)
+                    LabeledContent("Copies kept", value: "\(backup.main.copies)")
+                    show(backup.main.folder)
+                } footer: {
+                    Text("While IntelliBot is open, it copies your research once a day and keeps the last 14 copies. API keys are never in a copy.")
+                        .foregroundStyle(.secondary)
+                }
+                Section {
+                    if let second = backup.second {
+                        LabeledContent("Last copy there", value: second.last)
+                        show(second.folder)
+                    }
+                    HStack {
+                        Text(backup.second == nil ? "No second place yet" : "Second place")
+                        Spacer()
+                        if backup.second != nil { Button("Stop Using It") { set(nil) } }
+                        Button(backup.second == nil ? "Choose a Folder…" : "Change…", action: choose)
+                    }
+                    .disabled(self.backup.isLoading)
+                } footer: {
+                    Text("A copy on this Mac does not help when its disk fails. Choose a folder in iCloud Drive or on another disk.")
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                LoadState(problem: backup.problem, title: "Backup status unavailable") { await load("backup.status") }
+            }
+        }
+        .formStyle(.grouped)
+        .refreshing(0, every: 60) { await load("backup.status") }
+    }
+
+    @ViewBuilder private func show(_ folder: String?) -> some View {
+        if let folder {
+            LabeledContent {
+                Button("Show in Finder") { NSWorkspace.shared.open(URL(filePath: folder)) }
+                    .disabled(!FileManager.default.fileExists(atPath: folder))
+            } label: {
+                Text("Folder")
+                Text((folder as NSString).abbreviatingWithTildeInPath).textSelection(.enabled)
+            }
+        }
+    }
+
+    private func load(_ method: String) async { await backup.load { try await engine.call(method) } }
+
+    private func choose() {
+        let panel = NSOpenPanel()
+        (panel.canChooseFiles, panel.canChooseDirectories, panel.canCreateDirectories) = (false, true, true)
+        panel.message = "IntelliBot makes the folder “IntelliBot Backups” in the place you choose."
+        panel.prompt = "Choose"
+        if panel.runModal() == .OK, let folder = panel.url { set(folder) }
+    }
+
+    private func set(_ folder: URL?) {
+        Task {
+            await backup.load {
+                guard let answer = try await app.setSecondBackupFolder(folder) else { throw CancellationError() }
+                return answer
+            }
+        }
     }
 }

@@ -6,6 +6,7 @@
 
 use std::fmt::Write;
 
+use chrono::{DateTime, Utc};
 use ib_core::testing::{TestDb, settings, stop_clock};
 use ib_core::{Error, py};
 use serde_json::{Value, json};
@@ -42,9 +43,8 @@ fn difference(saved: &Value, found: &Value, path: &str) -> Option<String> {
     }
 }
 
-#[test]
-fn every_answer_is_still_the_saved_one() {
-    let db = TestDb::new();
+/// Fill an empty database with the invented analyses. The answer is the time they belong to.
+pub fn load(db: &TestDb) -> DateTime<Utc> {
     let rows = lines("rows.jsonl");
     let mut s = db.database.session().unwrap();
     for row in &rows[1..] {
@@ -53,9 +53,13 @@ fn every_answer_is_still_the_saved_one() {
         s.execute(&sql, &[&row["row"]]).unwrap();
     }
     s.commit().unwrap();
-    drop(s);
+    py::parse_time(rows[0]["time"].as_str().unwrap()).unwrap()
+}
 
-    stop_clock(py::parse_time(rows[0]["time"].as_str().unwrap()).unwrap());
+#[test]
+fn every_answer_is_still_the_saved_one() {
+    let db = TestDb::new();
+    stop_clock(load(&db));
     let engine = Engine::open((*settings(&[("DATABASE_URL", &db.url())])).clone()).unwrap();
     let mut changed = Vec::new();
     let mut answers = String::new();

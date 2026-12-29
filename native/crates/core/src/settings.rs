@@ -37,6 +37,9 @@ pub struct Settings {
     pub max_run_cost_usd: f64,
     pub max_run_wall_seconds: i64,
     pub fred_base_url: String,
+    /// Where the daily copies of the database go. Without it, none are made.
+    pub backup_folder: Option<String>,
+    pub second_backup_folder: Option<String>,
 }
 
 /// An API key. Printing it for debugging never shows the value.
@@ -127,6 +130,8 @@ impl Settings {
             max_run_cost_usd: number(optional("MAX_RUN_COST_USD"), 5.0, |v: &f64| !v.is_nan()),
             max_run_wall_seconds: number(optional("MAX_RUN_WALL_SECONDS"), 600, |_| true),
             fred_base_url: text("FRED_BASE_URL", "https://api.stlouisfed.org/fred"),
+            backup_folder: optional("BACKUP_FOLDER"),
+            second_backup_folder: optional("SECOND_BACKUP_FOLDER"),
         }
     }
 }
