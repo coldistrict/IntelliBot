@@ -55,7 +55,7 @@ Follow the [setup guide](docs/SETUP.md). In short: create a database, copy [`set
 
 - **Without keys** you can browse markets, prices and outcomes.
 - **For analyses** you need keys from Tavily and OpenAI. xAI and FRED are optional.
-- **Costs.** One analysis costs around $0.60 in model use. Each has a limit of $5, 200 calls and 10 minutes.
+- **Costs.** One analysis costs around $0.70 in model use. Each has a limit of $5, 200 calls and 10 minutes.
 - **Privacy.** Your research stays in a database on your Mac, and keys stay in the Keychain. Questions and evidence go to the services you give a key for.
 - **Backups** are made once a day.
 

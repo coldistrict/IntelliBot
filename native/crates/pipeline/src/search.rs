@@ -29,6 +29,8 @@ const OTHER_RESULTS: usize = 6;
 /// So many pages are read for each place, because only a page itself knows its date.
 const READ_PER_PLACE: usize = 2;
 const HOURS_PER_WEEK: f64 = 24.0 * 7.0;
+/// Older pages do not lose more. A question can be about something that lasts.
+const MAX_YEARS: f64 = 3.0;
 /// The news search asks for the last month.
 const NEWS_WEEKS: f64 = 5.0;
 
@@ -110,9 +112,10 @@ impl Candidate {
         match self.news_fit.filter(|_| self.is_news(now)) {
             // A story of today counts as much as one with every word. After a week it is half of that.
             Some(fit) => fit + weeks.map_or(0.0, |weeks| 1.0 / (1.0 + weeks)),
-            // Within a year a page loses as much as three words of the question are worth.
+            // Each year costs a page as much as three words of the question are worth.
             None => {
-                search_relevance(topic, &self.source) - weeks.map_or(0.0, |weeks| (weeks / 52.0).min(1.0))
+                search_relevance(topic, &self.source)
+                    - weeks.map_or(0.0, |weeks| (weeks / 52.0).min(MAX_YEARS))
             }
         }
     }

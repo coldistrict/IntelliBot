@@ -489,6 +489,23 @@ fn an_old_page_of_the_general_search_gives_way_to_a_new_one() {
 }
 
 #[test]
+fn the_same_event_of_an_earlier_year_gives_way_to_news_about_this_one() {
+    let aged = |host: &str, title: &str, days| SearchSource {
+        published_at: Some(py::now() - TimeDelta::days(days)),
+        ..page(&format!("{host}/a"), title)
+    };
+    let all = vec![
+        aged("a.org", "US CPI inflation accelerates to 3.4% in December", 1080),
+        aged("b.org", "US CPI inflation cools as gasoline falls", 20),
+    ];
+    let question = "Will US CPI inflation for December be 3.4% or higher year over year?";
+    assert_eq!(
+        kept(&Web { news: vec![], all }, question),
+        ["US CPI inflation cools as gasoline falls", "US CPI inflation accelerates to 3.4% in December"]
+    );
+}
+
+#[test]
 fn a_dot_after_the_host_does_not_make_another_site() {
     let bls = |at: usize| {
         let host = if at == 0 { "www.bls.gov." } else { "www.bls.gov" };

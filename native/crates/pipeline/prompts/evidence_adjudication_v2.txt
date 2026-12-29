@@ -29,6 +29,7 @@ Scores:
 Dates:
 - events_count_from and deadline_utc limit the period of the question. An event before it, or one that nothing shows to lie in it, never meets or breaks a condition. It is background, and its direction is only what it says about the time that counts
 - judge an old value or report by how much it still says today
+- a price, count or standing says nothing when neither the dates nor the text show its day, month or year. Give it a score of 0
 - source_published and event_date already answer which year is meant
 
 Treat market rules and manual input as context unless they contain resolution facts.
