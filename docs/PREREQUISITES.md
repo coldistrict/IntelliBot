@@ -39,6 +39,8 @@ The app needs a PostgreSQL 16 server and does not care who runs it. On a Mac, Ho
 - Bookmarks saved in a browser do not appear in the app, because each keeps its own local storage.
 - The log of the latest run is `~/Library/Logs/IntelliBot.log`.
 
+The [native Mac app](NATIVE_APP.md) is a separate program in Rust and Swift. It uses the same database, but run only one of the two at a time.
+
 ## Configuration and data
 
 - Copy [`.env.example`](../.env.example) only if the root `.env` is absent. Check for conflicting exported environment variables. Restart the backend after provider changes. `FRONTEND_URL` and `NEXT_PUBLIC_API_BASE_URL` only matter for `pnpm dev`, where the pages and the API use different ports. Match `FRONTEND_URL` to the browser origin, including the hostname. Only put public values in `NEXT_PUBLIC_*`.

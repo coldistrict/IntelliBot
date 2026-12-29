@@ -1,0 +1,246 @@
+"""Run the same analyses with the Python app and with Rust and compare everything they did.
+
+usage: python native/tools/compare_runs.py [--seed TEXT] [--rounds N] [--keep]
+
+Both get an empty database and their own canned server with the same replies. Compared are the
+stored rows, the answers for the screens and every request sent to a provider. Needs a local
+PostgreSQL where you may create databases (PGHOST and PGPORT). No key and no cost.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+from pathlib import Path
+from threading import Thread
+
+from canned_server import Server
+from compare_reads import ROOT, differences
+
+CASES = [
+    {"custom_claim": "Will the Fed cut interest rates by June 2027?", "template_requested": "macro_policy"},
+    {"custom_claim": "Will the Supreme Court strike down the birthright citizenship executive order by June 30, 2027?"},
+    {"custom_claim": "Will Spain win the 2030 World Cup?", "skip_market_lookup": True},
+    {"polymarket_market_id": "321"},
+    {"polymarket_market_id": "404"},
+    {"polymarket_url": "https://polymarket.com/event/will-the-merger-close-by-march"},
+    {"polymarket_url": "https://polymarket.com/event/event-with-several-markets"},
+    {"polymarket_url": "https://polymarket.com/event/event-single-market"},
+    {"custom_claim": "Will Apple announce a foldable iPhone before 2028?", "include_premium": True},
+    {"custom_claim": "Will the ceasefire hold?", "include_live_x_intelligence": False, "deadline_text": "31 March 2027"},
+    {"custom_claim": "Will US CPI inflation be above 3% in January 2027?", "confirmed_polymarket_market_id": "77"},
+    {"custom_claim": "Bitcoin narrative stays strong through 2027", "template_requested": "narrative_manual"},
+    {"custom_claim": "Will the company file for an IPO by Q2 2027?", "template_requested": "official_event"},
+    {"custom_claim": "Will a judge block the tariff order?", "template_requested": "legal_case"},
+]
+TABLES = [
+    "analysis_requests", "markets", "rule_parses", "analysis_runs", "sources", "documents", "passages", "fact_claims",
+    "factors", "social_intel_summaries", "recommendations", "snapshots", "published_forecasts", "market_price_points",
+    "execution_events", "model_response_caches",
+]
+CLOCK = {"latency_ms"}  # Never equal, even between two runs of one program.
+START = datetime.now(UTC)
+
+
+def environment(server: Server, database: str, limits: dict[str, str]) -> dict[str, str]:
+    base = f"http://127.0.0.1:{server.server_port}"
+    user = os.environ.get("PGUSER", os.environ["USER"])
+    host, port = os.environ.get("PGHOST", "/tmp"), os.environ.get("PGPORT", "5432")
+    return {
+        "DATABASE_URL": f"postgresql+psycopg://{user}@localhost/{database}?host={host}&port={port}",
+        "OPENAI_API_KEY": "canned", "XAI_API_KEY": "canned", "TAVILY_API_KEY": "canned", "FRED_API_KEY": "canned",
+        "OPENAI_ADMIN_API_KEY": "", "XAI_MANAGEMENT_API_KEY": "",
+        "OPENAI_BASE_URL": f"{base}/openai", "XAI_BASE_URL": f"{base}/xai", "TAVILY_BASE_URL": f"{base}/tavily",
+        "FRED_BASE_URL": f"{base}/fred", "POLYMARKET_GAMMA_BASE_URL": f"{base}/gamma",
+        "POLYMARKET_DATA_BASE_URL": f"{base}/data", "OUTCOME_REFRESH_ENABLED": "false",
+        "HTTP_PROXY": base, "http_proxy": base, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1", **limits,
+    }
+
+
+def python_worker() -> None:
+    """The Python app behind the same lines of text as `intellibot-call`."""
+    from app.clients.tavily_client import TavilyClient
+    from app.main import app
+    from fastapi.testclient import TestClient
+
+    created = TavilyClient.__init__
+
+    def with_canned_address(client: TavilyClient, **options: bool) -> None:
+        created(client, **options)
+        client.base_url = os.environ["TAVILY_BASE_URL"]
+
+    TavilyClient.__init__ = with_canned_address  # type: ignore[method-assign]
+    client = TestClient(app, raise_server_exceptions=False)
+    for line in sys.stdin:
+        method, text = line.split(" ", 1)
+        part, params = method.split(".")[1], json.loads(text)
+        if part == "create":
+            reply = client.post("/api/analyses/manual", json=params)
+        elif part == "rerun":
+            reply = client.post(f"/api/analyses/{params['id']}/rerun")
+        else:
+            reply = client.get(f"/api/analyses/{params['id']}" + ("" if part == "get" else f"/{part}"))
+        print(json.dumps({"ok" if reply.is_success else "error": reply.json()}), flush=True)
+
+
+class Program:
+    """One of the two programs, working on its own database and canned server."""
+
+    def __init__(self, name: str, command: list[str], env: dict[str, str], log: Path) -> None:
+        self.name = name
+        self.process = subprocess.Popen(
+            command, env={**os.environ, **env}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=log.open("w"), text=True,
+        )
+
+    def ask(self, method: str, params: dict) -> dict:
+        assert self.process.stdin and self.process.stdout
+        self.process.stdin.write(f"{method} {json.dumps(params)}\n")
+        self.process.stdin.flush()
+        line = self.process.stdout.readline()
+        answer = json.loads(line) if line else {"error": "it stopped"}
+        if "ok" not in answer:
+            raise SystemExit(f"{self.name} could not answer {method} {params}: {answer}")
+        return answer["ok"]
+
+
+def analyze(program: Program, method: str, params: dict) -> int:
+    answer = program.ask(method, params)
+    number = answer["request"]["id"]
+    for _ in range(1200):
+        if program.ask("analyses.progress", {"id": number})["request"]["status"] in ("complete", "failed"):
+            time.sleep(0.05)  # The worker releases the request just after its last save.
+            return number
+        time.sleep(0.05)
+    raise SystemExit(f"{program.name} did not finish analysis {number}.")
+
+
+def scrub(value: object, key: str = "") -> object:
+    if isinstance(value, dict):
+        return {name: scrub(item, name) for name, item in value.items() if name not in CLOCK}
+    if isinstance(value, list):
+        return [scrub(item, key) for item in value]
+    if isinstance(value, str) and value[:3] == "202":
+        try:
+            made = datetime.fromisoformat(value)
+            return "now" if made.replace(tzinfo=made.tzinfo or UTC) >= START else value
+        except ValueError:
+            return value
+    if isinstance(value, float) and key == "days_remaining":
+        return round(value, 1)
+    return value
+
+
+def rows(database: str, table: str) -> list:
+    text = subprocess.run(
+        ["psql", "-d", database, "-Atc", f"SELECT coalesce(json_agg(t ORDER BY id), '[]') FROM {table} t"],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    found = scrub(json.loads(text))
+    # Parallel calls finish in any order.
+    if table in ("execution_events", "model_response_caches"):
+        found = sorted(({**row, "id": 0} for row in found), key=lambda row: json.dumps(row, sort_keys=True))
+    return found
+
+
+def ledger_in_order(answer: dict) -> dict:
+    calls = [{**call, "id": 0} for call in answer.get("calls", [])]
+    return {**answer, "calls": sorted(calls, key=lambda call: json.dumps(call, sort_keys=True))}
+
+
+def main() -> int:
+    options = argparse.ArgumentParser()
+    options.add_argument("--seed", default="1")
+    options.add_argument("--rounds", type=int, default=1, help="try this many seeds")
+    options.add_argument("--keep", action="store_true", help="keep both databases")
+    options.add_argument("--limit", action="append", default=[], metavar="NAME=VALUE", help="such as MAX_RUN_CALLS=20")
+    options.add_argument("--check-tool", action="store_true", help="compare Python with itself")
+    options.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    chosen = options.parse_args()
+    if chosen.worker:
+        python_worker()
+        return 0
+    if chosen.rounds > 1:  # One process per seed, because the Python app keeps its settings.
+        arguments = [argument for limit in chosen.limit for argument in ("--limit", limit)]
+        seeds = [f"{chosen.seed}-{number}" for number in range(chosen.rounds)]
+        run = [sys.executable, __file__, *arguments, *(["--check-tool"] if chosen.check_tool else [])]
+        with ThreadPoolExecutor(2) as two:
+            return max(two.map(lambda seed: subprocess.run([*run, "--seed", seed]).returncode, seeds))
+
+    limits = dict(limit.split("=", 1) for limit in chosen.limit)
+    databases = {name: f"ib_compare_{name.lower()}_{os.getpid()}" for name in ("Python", "Rust")}
+    servers = {name: Server(seed=chosen.seed) for name in databases}
+    for name, database in databases.items():
+        subprocess.run(["createdb", "-T", "template0", database], check=True)
+        Thread(target=servers[name].serve_forever, daemon=True).start()
+    programs: list[Program] = []
+    problems = 0
+
+    def compare(title: str, python: object, rust: object) -> None:
+        nonlocal problems
+        if found := differences(python, rust):
+            problems += len(found)
+            print(f"DIFFERENT {title}")
+            print("\n".join(f"    {line[:700]}" for line in found[:6]))
+
+    try:
+        worker = [sys.executable, __file__, "--worker"]
+        migrate = [sys.executable, "-m", "alembic", "-c", "alembic.ini", "upgrade", "head"]
+        engine = [str(ROOT / "native/target/debug/intellibot-call")]
+        for name in databases:
+            env = environment(servers[name], databases[name], limits)
+            in_python = name == "Python" or chosen.check_tool
+            if in_python:
+                subprocess.run(migrate, cwd=ROOT / "backend", env={**os.environ, **env}, check=True, capture_output=True)
+            log = Path(tempfile.gettempdir()) / f"{databases[name]}.log"
+            programs.append(Program(name, worker if in_python else engine, env, log))
+        for case in [*CASES, {"rerun": 1}, {"rerun": 4}]:
+            method = "analyses.rerun" if "rerun" in case else "analyses.create"
+            params = {"id": case["rerun"]} if "rerun" in case else case
+            with ThreadPoolExecutor() as both:
+                numbers = list(both.map(lambda program: analyze(program, method, params), programs))
+            for part in ("get", "progress", "ledger"):
+                left, right = (
+                    scrub(program.ask(f"analyses.{part}", {"id": number}))
+                    for program, number in zip(programs, numbers, strict=True)
+                )
+                if part == "ledger":
+                    left, right = ledger_in_order(left), ledger_in_order(right)
+                compare(f"analyses.{part} for {case}", left, right)
+        total = 0
+        for table in TABLES:
+            left, right = rows(databases["Python"], table), rows(databases["Rust"], table)
+            total += len(left)
+            if len(left) != len(right):
+                problems += 1
+                print(f"DIFFERENT number of rows in {table}: Python {len(left)}, Rust {len(right)}")
+            for one, other in zip(left, right):
+                compare(f"row in {table}", one, other)
+        logs = {name: sorted(json.dumps(line, sort_keys=True) for line in server.log) for name, server in servers.items()}
+        for name, other in (("Python", "Rust"), ("Rust", "Python")):
+            only = list(logs[name])
+            for line in logs[other]:
+                if line in only:
+                    only.remove(line)
+            problems += len(only)
+            for line in only[:3]:
+                print(f"REQUEST only from {name}: {line[:1500]}")
+        print(f"Seed {chosen.seed}: {len(CASES) + 2} analyses, {total} rows and {len(logs['Python'])} requests compared.")
+        print(f"DIFFERENT: {problems}" if problems else "IDENTICAL")
+        return bool(problems)
+    finally:
+        for program in programs:
+            program.process.kill()
+            program.process.wait()
+        if not chosen.keep:
+            for database in databases.values():
+                subprocess.run(["dropdb", "--force", database], check=False)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
