@@ -43,6 +43,7 @@ Swift screens  ──  two C functions, JSON  ──  Rust core  ──  Postgre
 | Copy Python's prompts, rounding and cache keys exactly | Saved model replies stay valid and scores stay comparable. |
 | Its own web page reader in place of Trafilatura | Trafilatura needs Python. The extracted text can differ slightly on complex pages. |
 | Bookmarks in the app's own preferences | They were private to each browser before, so there is nothing to share. |
+| The journal is a plain column, not a system inspector | Next to the sidebar in a narrow window, the system inspector made the app crash. |
 | Its own app identity and log file | The old and new app can be installed side by side. |
 
 ## Proof that it matches Python
@@ -52,9 +53,22 @@ Swift screens  ──  two C functions, JSON  ──  Rust core  ──  Postgre
 | Rust tests, ported from `backend/tests` | `cd native && cargo test --workspace` |
 | Swift logic tests | `native/test-app.sh` |
 | Every read answer, on one database | `native/tools/compare_reads.py` with `DATABASE_URL` set to a copy |
-| Whole analyses on the same canned replies, including every request sent | `native/tools/compare_runs.py` |
+| Whole analyses on the same canned replies, including every request sent | `native/tools/compare_runs.py`, see below |
 
 The comparison tools run with the backend's Python (`uv run --project backend python …`). They need no keys and cost nothing.
+
+`compare_runs.py` makes both programs run the same questions and compares every stored row, every
+screen's answer and every request sent. Useful options:
+
+- `--rounds N` tries N different sets of canned replies, failures included.
+- `--limit MAX_RUN_CALLS=15` (or tokens, cost, time) stops analyses at a limit.
+- `--no-keys` leaves only the fixed rules to decide.
+- `--texts DATABASE` uses questions and source texts saved in that database.
+- `--parallel` sends six evidence calls at once, as the apps do. Timing then decides which call meets
+  a limit, so even Python differs from itself.
+
+Two differences are expected and hidden by the tool: Rust writes some times in UTC instead of local
+time, and Python uses up a document number for a page that it then throws away.
 
 ## Feature checklist
 
