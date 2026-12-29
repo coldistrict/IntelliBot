@@ -13,6 +13,7 @@ struct Report: Decodable, Sendable {
     var lastUpdatedAt: Date?
     var socialIntelSummary: SocialSummary?
     var sources: [Source]
+    var documents: [Document]
     var passages: [Passage]
     var trustedSocialSources: [Source]
     var factClaims: [Fact]
@@ -57,7 +58,6 @@ struct Report: Decodable, Sendable {
         var resolutionRisk: Double
         var templateDetected: String
     }
-
     struct Source: Decodable, Identifiable, Sendable {
         var id: Int
         var url: String?
@@ -78,6 +78,13 @@ struct Report: Decodable, Sendable {
             let name = metadataJson["handle"]?.text?.trimmingPrefix { $0 == "@" }.trimmingCharacters(in: .whitespaces)
             return name?.isEmpty == false ? name : nil
         }
+    }
+
+    /// What was read of a source.
+    struct Document: Decodable, Sendable {
+        var sourceId: Int
+        var extractor: String?
+        var wordCount: Int
     }
 
     struct Passage: Decodable, Identifiable, Sendable {
@@ -332,4 +339,20 @@ enum Decision: String, CaseIterable, Identifiable {
     var id: Self { self }
     var title: String { self == .noBet ? "No bet" : rawValue.capitalized }
     static func title(_ saved: String?) -> String { saved.flatMap(Self.init)?.title ?? "—" }
+}
+
+/// What is typed in the journal and not saved yet. The report keeps it while the journal is hidden.
+struct JournalDraft {
+    var estimate = "50"
+    var intent = Decision.noBet
+    var decision = Decision.noBet
+    var conviction = 3
+    var rationale = ""
+    var changed = ""
+    var verdict = "approve"
+    var note = ""
+
+    var chance: Double? {
+        Double(estimate.trimmingCharacters(in: .whitespaces).replacing(",", with: ".")).flatMap { (0...100).contains($0) ? $0 / 100 : nil }
+    }
 }

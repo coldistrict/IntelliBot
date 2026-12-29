@@ -26,15 +26,13 @@ struct MarketsScreen: View {
         .searching($markets.typed, prompt: "Search markets")
         .onSubmit(of: .search) { markets.show(markets.view, searching: markets.typed) }
         .onChange(of: markets.typed) { if markets.typed.isEmpty, !markets.query.isEmpty { markets.show(markets.view) } }
-        .task(id: [markets.view.rawValue, markets.query]) { await markets.load(engine) }
-        .task(id: app.reloads) { if app.reloads > 0 { await markets.load(engine, again: true) } }
+        .task(id: [markets.view.rawValue, markets.query]) { await markets.load(fetch) }
+        .task(id: app.reloads) { if app.reloads > 0 { await reload() } }
     }
 
     private var subtitle: String {
         if markets.showsSaved { return Format.count(app.bookmarks.all.count, "saved market") }
-        if markets.items.isEmpty { return "" }
-        let results = markets.query.isEmpty ? "" : "Results for “\(markets.query)” · "
-        return results + "\(markets.items.count)\(markets.next == nil ? "" : "+") markets loaded"
+        return markets.note
     }
 
     private var bar: some View {
@@ -47,7 +45,7 @@ struct MarketsScreen: View {
             .fixedSize()
             if !markets.showsSaved {
                 Picker("Show", selection: $markets.filter) {
-                    ForEach(MarketBrowser.Filter.allCases) { Text("\($0.title)  \(markets.rows($0).count)").tag($0) }
+                    ForEach(MarketBrowser.Filter.allCases) { Text(markets.items.isEmpty ? $0.title : "\($0.title)  \(markets.rows($0).count)").tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .fixedSize()
@@ -71,7 +69,7 @@ struct MarketsScreen: View {
     @ViewBuilder private var live: some View {
         let rows = markets.rows(markets.filter)
         if let problem = markets.problem, !markets.items.isEmpty {
-            Notice(text: problem) { await reload() }.padding(12)
+            Notice(text: problem) { if markets.next == nil { await reload() } else { await markets.loadMore(fetch) } }.padding(12)
         }
         if markets.items.isEmpty, markets.isLoading || markets.problem != nil {
             LoadState(problem: markets.problem, title: "Markets cannot be loaded", retry: reload)
@@ -100,10 +98,14 @@ struct MarketsScreen: View {
     }
 
     private var more: some View {
-        Button(markets.isLoading ? "Loading…" : "Load More") { Task { await markets.loadMore(engine) } }.disabled(markets.isLoading)
+        Button(markets.isLoading ? "Loading…" : "Load More") { Task { await markets.loadMore(fetch) } }.disabled(markets.isLoading)
     }
 
-    private func reload() async { await markets.load(engine, again: true) }
+    private func fetch(_ question: [String: Parameter?]) async throws -> MarketList {
+        try await engine.call("markets.discover", question)
+    }
+
+    private func reload() async { await markets.load(again: true, fetch) }
 
     private func table(_ rows: [MarketBrowser.Row]) -> some View {
         Table(rows, selection: $selection) {

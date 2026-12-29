@@ -60,7 +60,7 @@ enum Sample {
                 ],
                 "artifact_statuses": artifacts(),
             ] as [String: Any],
-            "sources": [], "passages": [], "trusted_social_sources": [], "fact_claims": [], "reviews": [],
+            "sources": [], "documents": [], "passages": [], "trusted_social_sources": [], "fact_claims": [], "reviews": [],
         ]
         return try read(fields.merging(more) { $1 })
     }

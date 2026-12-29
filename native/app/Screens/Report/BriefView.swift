@@ -206,6 +206,7 @@ struct BriefView: View {
             if let rules = report.latestRuleParse {
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 18, verticalSpacing: 8) {
                     row("Template", Format.sentence(rules.templateDetected))
+                    row("Claim family", Format.sentence(rules.claimFamily))
                     row("Yes if", rules.yesCondition)
                     row("No if", rules.noCondition)
                     if let deadline = rules.deadlineText { row("Deadline", deadline) }

@@ -1,21 +1,5 @@
 import SwiftUI
 
-/// What is typed in the journal and not saved yet. The report keeps it while the journal is hidden.
-struct JournalDraft {
-    var estimate = "50"
-    var intent = Decision.noBet
-    var decision = Decision.noBet
-    var conviction = 3
-    var rationale = ""
-    var changed = ""
-    var verdict = "approve"
-    var note = ""
-
-    var chance: Double? {
-        Double(estimate.trimmingCharacters(in: .whitespaces).replacing(",", with: ".")).flatMap { (0...100).contains($0) ? $0 / 100 : nil }
-    }
-}
-
 /// What the user thought before and after reading, and their review of the run.
 struct JournalView: View {
     let report: Report
