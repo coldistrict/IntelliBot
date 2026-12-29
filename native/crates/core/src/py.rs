@@ -1,7 +1,10 @@
 //! Number, text and time formats that must match the Python version exactly.
 //! Stored rows, prompts and cache keys were all written with these formats.
 
+use std::sync::LazyLock;
+
 use chrono::{DateTime, NaiveDate, NaiveDateTime, SecondsFormat, Timelike, Utc};
+use regex::Regex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -68,6 +71,73 @@ pub fn first(text: &str, count: usize) -> &str {
 /// The number of characters, like Python's `len(text)`.
 pub fn len(text: &str) -> usize {
     text.chars().count()
+}
+
+/// Python's `str.isspace()` for one character.
+pub fn is_space(c: char) -> bool {
+    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+}
+
+/// Python's `text.strip()`.
+pub fn strip(text: &str) -> &str {
+    text.trim_matches(is_space)
+}
+
+/// Python's `text.split()`.
+pub fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(is_space).filter(|word| !word.is_empty())
+}
+
+/// Python's `sum(values)`. Since 3.12 it also adds up what each step rounds away.
+pub fn sum(values: impl IntoIterator<Item = f64>) -> f64 {
+    let (mut total, mut lost) = (0.0_f64, 0.0);
+    for value in values {
+        let next = total + value;
+        lost += if total.abs() >= value.abs() { (total - next) + value } else { (value - next) + total };
+        total = next;
+    }
+    total + lost
+}
+
+/// Python's `repr(value)`. Some prompts contain lists written this way.
+pub fn repr(value: &Value) -> String {
+    let list = |items: Vec<String>| items.join(", ");
+    match value {
+        Value::Null => "None".into(),
+        Value::Bool(flag) => if *flag { "True" } else { "False" }.into(),
+        Value::Number(number) if number.is_f64() => float(number.as_f64().unwrap_or_default()),
+        Value::Number(number) => number.to_string(),
+        Value::String(text) => repr_text(text),
+        Value::Array(items) => format!("[{}]", list(items.iter().map(repr).collect())),
+        Value::Object(map) => {
+            let items = map.iter().map(|(key, value)| format!("{}: {}", repr_text(key), repr(value)));
+            format!("{{{}}}", list(items.collect()))
+        }
+    }
+}
+
+fn repr_text(text: &str) -> String {
+    static HIDDEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{C}\p{Z}]").expect("a valid pattern"));
+    let quote = if text.contains('\'') && !text.contains('"') { '"' } else { '\'' };
+    let mut out = String::from(quote);
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            _ if c == quote => out.extend(['\\', c]),
+            ' '..='~' => out.push(c),
+            _ if !HIDDEN.is_match(c.encode_utf8(&mut [0; 4])) => out.push(c),
+            _ => match u32::from(c) {
+                code @ ..0x100 => out.push_str(&format!("\\x{code:02x}")),
+                code @ ..0x10000 => out.push_str(&format!("\\u{code:04x}")),
+                code => out.push_str(&format!("\\U{code:08x}")),
+            },
+        }
+    }
+    out.push(quote);
+    out
 }
 
 pub fn sha256(text: &str) -> String {
@@ -181,6 +251,17 @@ mod tests {
         }
         assert_eq!(percent(Some(0.618)), "61.8%");
         assert_eq!(percent(Some(0.54)), "54%");
+    }
+
+    #[test]
+    fn text_and_sums_match_python() {
+        assert_eq!(sum([0.1, 0.2, 0.3]), 0.6);
+        assert_eq!(words(" a\u{1f}b\u{a0}c ").collect::<Vec<_>>(), ["a", "b", "c"]);
+        let value = json!([null, "it's", "'\"", "é\n\u{a0}\u{200b}\u{e0001}\\", {"a": [true, 1, 0.5]}]);
+        assert_eq!(
+            repr(&value),
+            r#"[None, "it's", '\'"', 'é\n\xa0\u200b\U000e0001\\', {'a': [True, 1, 0.5]}]"#
+        );
     }
 
     #[test]
