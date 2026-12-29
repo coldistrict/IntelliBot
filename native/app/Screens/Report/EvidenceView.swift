@@ -62,6 +62,7 @@ private struct SourceCard: View {
     private var details: String {
         var parts = [source.domain, Format.sentence(source.sourceKind), Format.sentence(source.sourceTier)].compactMap { $0 }
         if let date = source.publishedAt { parts.append(Format.day(date)) }
+        if let reading = report.reading(of: source) { parts.append(reading) }
         if source.isPaywalled { parts.append("Paywalled") }
         return parts.joined(separator: " · ")
     }

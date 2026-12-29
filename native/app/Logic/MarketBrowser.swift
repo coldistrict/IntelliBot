@@ -1,8 +1,12 @@
+import Foundation
 import Observation
 
 /// The list of live markets. It lives as long as the app, so Back returns to the same place.
 @Observable @MainActor
 final class MarketBrowser {
+    /// Asks the core for one page.
+    typealias Fetch = ([String: Parameter?]) async throws -> MarketList
+
     enum View: String, CaseIterable, Identifiable {
         case trending, popular, liquidity, closingSoon = "closing_soon", newest, saved
         var id: Self { self }
@@ -46,6 +50,19 @@ final class MarketBrowser {
     private var turn = 0
     private var loaded: [String]?
 
+    /// `22 matching of 30 loaded`, under the title of the window.
+    var note: String {
+        if items.isEmpty { return "" }
+        let count = if filter != .all {
+            "\(rows(filter).count) matching of \(items.count) loaded"
+        } else if next != nil {
+            "\(items.count)+ markets loaded"
+        } else {
+            Format.count(items.count, "market") + " loaded"
+        }
+        return query.isEmpty ? count : "Results for “\(query)” · \(count)"
+    }
+
     var showsSaved: Bool { view == .saved && query.isEmpty }
     var rows: [Row] { items.map { Row(market: $0, result: HighChanceReturn($0, settings)) } }
 
@@ -66,24 +83,24 @@ final class MarketBrowser {
     }
 
     /// Load the first page, unless it is on screen already.
-    func load(_ engine: Engine, again: Bool = false) async {
+    func load(again: Bool = false, _ fetch: Fetch) async {
         let question = [view.rawValue, query]
         if showsSaved || (question == loaded && !again) { return }
         if question != loaded { (items, next) = ([], nil) }
         loaded = question
-        await page(engine, after: nil)
+        await page(after: nil, fetch)
     }
 
-    func loadMore(_ engine: Engine) async {
-        if let next, !isLoading { await page(engine, after: next) }
+    func loadMore(_ fetch: Fetch) async {
+        if let next, !isLoading { await page(after: next, fetch) }
     }
 
-    private func page(_ engine: Engine, after cursor: String?) async {
+    private func page(after cursor: String?, _ fetch: Fetch) async {
         turn += 1
         let mine = turn
         (isLoading, problem) = (true, nil)
         do {
-            let page: MarketList = try await engine.call("markets.discover", [
+            let page: MarketList = try await fetch([
                 "q": query.isEmpty ? nil : .text(query), "view": .text(view.rawValue), "limit": 70,
                 "cursor": cursor.map { .text($0) },
             ])

@@ -161,6 +161,14 @@ func splitEvidence(_ title: String) -> (scores: String?, text: String) {
     return (scores.prefix(1).uppercased() + scores.dropFirst(), String(match.2))
 }
 
+extension Report {
+    /// `110 words read, trafilatura`
+    func reading(of source: Source) -> String? {
+        guard let document = documents.first(where: { $0.sourceId == source.id }) else { return nil }
+        return Format.count(document.wordCount, "word") + " read" + (document.extractor.map { ", \(Format.words($0))" } ?? "")
+    }
+}
+
 extension Report.Source {
     /// The excerpt without the empty lines a web page leaves behind.
     var text: String {

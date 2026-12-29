@@ -76,15 +76,18 @@ import Testing
 
     @Test func putsTheBestPassageFirst() throws {
         let source: [String: Any] = [
-            "id": 1, "source_kind": "news", "source_tier": "reputable_news", "excerpt": "", "is_paywalled": false,
+            "id": 1, "source_kind": "news", "source_tier": "reputable_news", "excerpt": "\n Skip to content\n\n \nSpain won.\n", "is_paywalled": false,
             "metadata_json": ["handle": "@@fifa "],
         ]
         func passage(_ id: Int, _ index: Int, _ score: Double) -> [String: Any] {
             ["id": id, "source_id": 1, "passage_index": index, "relevance_score": score, "text": ""]
         }
-        let report = try Sample.report(run: [:], ["sources": [source], "passages": [passage(1, 2, 0.5), passage(2, 1, 0.5), passage(3, 9, 0.8)]])
+        let report = try Sample.report(run: [:], ["sources": [source], "passages": [passage(1, 2, 0.5), passage(2, 1, 0.5), passage(3, 9, 0.8)],
+            "documents": [["source_id": 1, "extractor": "excerpt_fallback", "word_count": 110]]])
         #expect(report.passages(of: report.sources[0]).map(\.id) == [3, 2, 1])
         #expect(report.sources[0].handle == "fifa")
+        #expect(report.reading(of: report.sources[0]) == "110 words read, excerpt fallback")
+        #expect(report.sources[0].text == "Skip to content\nSpain won.")
     }
 
     @Test func separatesScoresFromReasons() {
@@ -100,5 +103,10 @@ import Testing
         }
         #expect(try event("before", ["prior_probability": 0.35, "intended_action": "no_bet"]).line == "Before · 35% Yes · No bet")
         #expect(try event("after", ["decision": "yes", "conviction": 4]).line == "After · Yes · 4/5")
+    }
+
+    @Test func acceptsOnlyARealChanceInTheJournal() {
+        let typed = ["62.5", "62,5", " 0 ", "100", "", "101", "-1", "high", "nan"]
+        #expect(typed.map { JournalDraft(estimate: $0).chance } == [0.625, 0.625, 0, 1, nil, nil, nil, nil, nil])
     }
 }
