@@ -5,6 +5,9 @@ usage: python native/tools/compare_runs.py [--seed TEXT] [--rounds N] [--keep]
 Both get an empty database and their own canned server with the same replies. Compared are the
 stored rows, the answers for the screens and every request sent to a provider. Needs a local
 PostgreSQL where you may create databases (PGHOST and PGPORT). No key and no cost.
+
+Evidence calls run one at a time here. With several at once, even Python differs from itself:
+timing decides which call meets a limit or finds another's saved reply.
 """
 
 import argparse
@@ -45,7 +48,7 @@ TABLES = [
     "execution_events", "model_response_caches",
 ]
 UNORDERED = {"execution_events", "model_response_caches"}  # Parallel calls finish in any order.
-CLOCK = {"latency_ms"}  # Never equal, even between two runs of one program.
+CLOCK = {"latency_ms", "elapsed_seconds"}  # Never equal, even between two runs of one program.
 START = datetime.now(UTC)
 
 
@@ -65,12 +68,15 @@ def environment(server: Server, database: str, limits: dict[str, str]) -> dict[s
     }
 
 
-def python_worker() -> None:
+def python_worker(parallel: bool) -> None:
     """The Python app behind the same lines of text as `intellibot-call`."""
     from app.clients.tavily_client import TavilyClient
     from app.main import app
+    from app.services import parallel_calls
     from fastapi.testclient import TestClient
 
+    if not parallel:
+        parallel_calls.MAX_PARALLEL_MODEL_CALLS = 1
     created = TavilyClient.__init__
 
     def with_canned_address(client: TavilyClient, **options: bool) -> None:
@@ -147,6 +153,8 @@ def scrub(value: object, key: str = "", documents: dict[int, int] | None = None)
         return "now" if made >= START else made.astimezone(UTC).isoformat()
     if isinstance(value, float) and key == "days_remaining":
         return round(value, 1)
+    if isinstance(value, float) and key == "cost_usd":
+        return round(value, 12)  # The database adds these in any order.
     return value
 
 
@@ -192,15 +200,17 @@ def main() -> int:
     options.add_argument("--keep", action="store_true", help="keep both databases")
     options.add_argument("--limit", action="append", default=[], metavar="NAME=VALUE", help="such as MAX_RUN_CALLS=20")
     options.add_argument("--check-tool", action="store_true", help="compare Python with itself")
+    options.add_argument("--parallel", action="store_true", help="run evidence calls six at a time, as the apps do")
     options.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     chosen = options.parse_args()
     if chosen.worker:
-        python_worker()
+        python_worker(chosen.parallel)
         return 0
     if chosen.rounds > 1:  # One process per seed, because the Python app keeps its settings.
         arguments = [argument for limit in chosen.limit for argument in ("--limit", limit)]
         seeds = [f"{chosen.seed}-{number}" for number in range(chosen.rounds)]
-        run = [sys.executable, __file__, *arguments, *(["--check-tool"] if chosen.check_tool else [])]
+        flags = [f"--{name}" for name in ("check-tool", "parallel") if getattr(chosen, name.replace("-", "_"))]
+        run = [sys.executable, __file__, *arguments, *flags]
         with ThreadPoolExecutor(2) as two:
             return max(two.map(lambda seed: subprocess.run([*run, "--seed", seed]).returncode, seeds))
 
@@ -221,9 +231,9 @@ def main() -> int:
             print("\n".join(f"    {line[:700]}" for line in found[:6]))
 
     try:
-        worker = [sys.executable, __file__, "--worker"]
+        worker = [sys.executable, __file__, "--worker", *(["--parallel"] if chosen.parallel else [])]
         migrate = [sys.executable, "-m", "alembic", "-c", "alembic.ini", "upgrade", "head"]
-        engine = [str(ROOT / "native/target/debug/intellibot-call")]
+        engine = [str(ROOT / "native/target/debug/intellibot-call"), *([] if chosen.parallel else ["--one-at-a-time"])]
         for name in databases:
             env = environment(servers[name], databases[name], limits)
             in_python = name == "Python" or chosen.check_tool
