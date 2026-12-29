@@ -45,7 +45,7 @@ make start
 
 `make start` builds the pages when they have changed, then runs the whole app from one Python process. Open `http://localhost:3000`. **No keys are needed** to browse public markets, inspect price history or save bookmarks. Try **New analysis** with a custom claim. Reports without usable external sources are marked invalid and excluded from scoring.
 
-On a Mac, `make mac-app` builds [`mac/build/IntelliBot.app`](docs/PREREQUISITES.md#mac-app), a window that starts and stops the app by itself.
+On a Mac, `make mac-app` builds [`mac/build/IntelliBot.app`](docs/PREREQUISITES.md#mac-app), a window that starts and stops the app by itself. A [native version in Rust and Swift](docs/NATIVE_APP.md), which needs no Python or Node to run, is built with `make native-app`.
 
 For web research and model analysis, configure Tavily and OpenAI in the root `.env`. xAI and FRED are optional. Market search, research and resolution checks use the network. Questions and evidence can reach external providers. Analysis and reruns can incur charges.
 
