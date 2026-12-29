@@ -340,6 +340,10 @@ fn rejected_or_missing_sources_lower_the_quality() {
         quality(&events, &[good, blocked.clone()], true),
         (RunQuality::Warning, vec![rejected.clone()])
     );
+    // Posts from X alone are usable, but no web source stands behind the forecast.
+    let post = source(SourceKind::LiveSocial, SourceTier::HighTrustSocial, "Text");
+    let only_posts = json!({"code": "no_independent_web_source"});
+    assert_eq!(quality(&events, &[input.clone(), post], true), (RunQuality::Warning, vec![only_posts]));
     let nothing = json!({"code": "no_usable_retrieval"});
     assert_eq!(quality(&events, &[input, blocked], true), (RunQuality::Invalid, vec![rejected, nothing]));
 }

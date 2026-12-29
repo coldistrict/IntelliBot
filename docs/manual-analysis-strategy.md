@@ -40,7 +40,7 @@ The [execution ledger](../native/crates/core/src/ledger.rs) records provider cal
 | Quality | Interpretation |
 | --- | --- |
 | Clean | No tracked quality warning. Check the evidence even on a clean run. |
-| Warning | A fallback, failed step, excluded source or lack of directional evidence can warrant review. Eligible scores still count. |
+| Warning | A fallback, failed step, excluded source, lack of directional evidence or lack of any web source can warrant review. Eligible scores still count. |
 | Invalid | No usable source beyond input context. The report explains the exclusion. |
 | Unknown | Missing quality information, including some older records. Excluded from scoring. |
 

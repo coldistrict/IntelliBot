@@ -20,6 +20,8 @@ The market says 54%, halfway between the 53¢ bid and the 55¢ ask. IntelliBot s
 
 The **7.8 points** are only the difference from the market. To lean Yes, IntelliBot compares the low end of its range with the asking price plus two points. The low end is 48.2%, below the 57% it would need. So the answer is **No edge**. **Calculation** shows every source, weight and step.
 
+A web search for a market mostly finds the market itself, copied by other sites. IntelliBot leaves out pages that repeat its price or publish their own forecast, so that its evidence comes from reporting, official sites and data. A report without any such source says so.
+
 [How research works](docs/manual-analysis-strategy.md) · [Source quality](docs/SOURCE_POLICY.md) · [Blind read](docs/BLIND_READ.md) · [Price comparisons](docs/EDGE_THESIS.md) · [Deadlines and market reaction](docs/HORIZON_POLICY.md)
 
 ## Check the outcome

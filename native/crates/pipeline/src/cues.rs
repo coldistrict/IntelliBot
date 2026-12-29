@@ -27,6 +27,29 @@ pub const STOPWORDS: &[&str] = &[
 ];
 pub const QUESTION_WORDS: &[&str] = &["can", "could", "did", "does", "is", "should", "will", "would"];
 pub const LEGAL_SEARCH_HINTS: &[&str] = &["lawsuit", "complaint", "injunction", "court", "judge"];
+/// Titles of pages about a market. "...?" is how Polymarket names a question with several dates.
+pub const MARKET_TITLE: &[&str] = &[
+    "...?",
+    "…?",
+    "trading odds",
+    "market odds",
+    "betting odds",
+    "live odds",
+    "real-time odds",
+    "predictions & odds",
+    "odds & predictions",
+    "odds & probability",
+];
+pub const MARKET_RULES: &[&str] = &[
+    "this market will resolve",
+    "this market resolves",
+    "market will resolve to",
+    "trade on polymarket",
+    "trade on kalshi",
+];
+/// Too common to tell on their own. They count when the title is a copy of the question.
+pub const MARKET_SIGNS: &[&str] =
+    &["prediction market", "volume", "liquidity", "resolves", "will resolve", "resolution criteria"];
 pub const LOW_SIGNAL: &[&str] = &[
     "skip to main content",
     "official websites use .gov",

@@ -11,13 +11,15 @@ use ib_core::{Result, log, progress, py};
 use serde_json::{Value, json};
 
 use crate::market::is_set;
-use crate::questions::{is_political, legal_parties};
-use crate::text::{domain, expand, normalize, shared, terms};
+use crate::questions::{is_political, legal_parties, news_subject};
+use crate::text::{domain, expand, has_any, normalize, pattern, shared, terms};
 use crate::topic::{Topic, strings};
 use crate::{Evidence, Run, cues};
 
 const SEARCH_LIMIT: usize = 4;
 const WIDE_SEARCH_LIMIT: usize = 6;
+/// Asked for on top of each limit, to replace the pages that only repeat a market.
+const SPARE_RESULTS: usize = 10;
 const MAX_SOURCES: usize = 12;
 
 impl Evidence {
@@ -106,17 +108,14 @@ impl Run<'_> {
             self.save(request)?;
         }
 
-        let found = search(&*self.processor.search, topic);
+        let asked = market.map_or(&topic.rules.question_text, |market| &market.title);
+        let with_premium = is_set(&request.input_payload["include_premium"]);
+        let found = search(&*self.processor.search, topic, asked, with_premium);
         let mut results: Vec<_> = found.into_iter().map(|result| ("tavily".to_string(), result)).collect();
         if topic.rules.template_detected == TemplateKey::MacroPolicy {
             self.read_lanes(topic, &mut results)?;
         }
-        let with_premium = is_set(&request.input_payload["include_premium"]);
-        let sources = results
-            .into_iter()
-            .filter(|(_, result)| with_premium || result.source_tier != SourceTier::PremiumNews)
-            .map(|(lane, result)| found_source(run.id, &lane, result))
-            .collect();
+        let sources = results.into_iter().map(|(lane, result)| found_source(run.id, &lane, result)).collect();
         evidence.extend(self.save_sources(sources)?);
 
         evidence.truncate(MAX_SOURCES);
@@ -204,17 +203,28 @@ pub struct SearchRequest {
     pub topic: &'static str,
 }
 
-/// The best search results. A search that fails is skipped.
-pub fn search(client: &dyn SearchClient, topic: &Topic) -> Vec<SearchSource> {
+/// The best search results. A search that fails is skipped. `asked` is the question in the words
+/// of its market, which copies of the market repeat.
+pub fn search(
+    client: &dyn SearchClient,
+    topic: &Topic,
+    asked: &str,
+    with_premium: bool,
+) -> Vec<SearchSource> {
+    let is_kept = |result: &SearchSource| {
+        (with_premium || result.source_tier != SourceTier::PremiumNews) && !repeats_market(asked, result)
+    };
     let mut found: Vec<(f64, SearchSource)> = Vec::new();
     let mut places: HashMap<String, usize> = HashMap::new();
     for request in search_requests(topic) {
-        let results = client.search(&request.query, request.max_results, &request.domains, request.topic);
+        let limit = request.max_results + SPARE_RESULTS;
+        let results = client.search(&request.query, limit, &request.domains, request.topic);
         let results = results.unwrap_or_else(|error| {
             log(format!("Skipped a web search after an error ({}).", error.class()));
             Vec::new()
         });
-        for result in results {
+        let results = results.into_iter().filter(is_kept);
+        for result in results.take(request.max_results) {
             let score = search_relevance(topic, &result);
             match places.get(&result.url) {
                 Some(&place) if score > found[place].0 => found[place] = (score, result),
@@ -270,7 +280,40 @@ pub fn search_requests(topic: &Topic) -> Vec<SearchRequest> {
         TemplateKey::OfficialEvent => (official(), "general"),
         _ => (vec![], "general"),
     };
-    vec![request(rules.question_text.clone(), SEARCH_LIMIT, domains, kind)]
+    let as_asked = request(rules.question_text.clone(), SEARCH_LIMIT, domains, kind);
+    if !as_asked.domains.is_empty() {
+        return vec![as_asked];
+    }
+    // The words of the question mostly find the market itself. News comes first to win a tie.
+    let latest = format!("{} latest news", news_subject(question));
+    vec![request(latest, WIDE_SEARCH_LIMIT, vec![], "news"), as_asked]
+}
+
+/// A page that shows a prediction market or betting odds, or its own forecast of the same question.
+/// Such a number is no evidence about the event. Publishers with a tier of their own are trusted.
+pub fn repeats_market(asked: &str, result: &SearchSource) -> bool {
+    pattern!(
+        PROBABILITY,
+        r"(?s)\b(?:probability|chances?|likelihood|odds|forecast)\b.{0,40}\d ?%|\d ?% (?:probability|chance|likelihood|yes)\b"
+    );
+    if result.source_tier != SourceTier::ReputableNews {
+        return false;
+    }
+    let title = result.title.as_deref().unwrap_or_default().to_lowercase();
+    let text = format!("{title}\n{}", result.excerpt.to_lowercase());
+    if has_any(&title, cues::MARKET_TITLE) || has_any(&text, cues::MARKET_RULES) {
+        return true;
+    }
+    // A headline rarely is the whole question. If it is, the page must also show a number or a market.
+    plain_words(&title).contains(&plain_words(asked))
+        && (has_any(&text, cues::MARKET_SIGNS) || PROBABILITY.is_match(&text))
+}
+
+/// The words in lower case with a space around each, so that "U.S." equals "US".
+fn plain_words(text: &str) -> String {
+    let text = text.to_lowercase().replace(['.', '\'', '’'], "");
+    let words: Vec<_> = text.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
+    format!(" {} ", words.join(" "))
 }
 
 pub fn search_relevance(topic: &Topic, result: &SearchSource) -> f64 {

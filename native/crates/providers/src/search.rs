@@ -42,6 +42,7 @@ impl SearchClient for Tavily {
             "topic": topic,
             "max_results": max_results,
             "include_domains": domains,
+            "exclude_domains": MARKET_SITES,
             "include_answer": false,
             "search_depth": "advanced",
             // General searches omit dates unless asked. Without one, an old article is
@@ -81,6 +82,25 @@ fn host(url: &str) -> String {
     host.to_lowercase()
 }
 
+/// Sites that show prediction markets, betting odds or their own forecasts of the same questions.
+/// Leaving them out makes room for reporting. The pipeline recognizes the many others by their text.
+const MARKET_SITES: &[&str] = &[
+    "polymarket.com",
+    "kalshi.com",
+    "predictit.org",
+    "manifold.markets",
+    "metaculus.com",
+    "smarkets.com",
+    "betfair.com",
+    "oddschecker.com",
+    "electionbettingodds.com",
+    "lines.com",
+    "futuresearch.ai",
+    "wyldmarkets.com",
+    "predictioncircle.com",
+    "alphio.ai",
+    "probly.com",
+];
 const PAYWALLED: &[&str] = &["wsj.com", "nytimes.com", "ft.com"];
 const CENTRAL_BANKS: &[&str] =
     &["federalreserve.gov", "banrep.gov.co", "ecb.europa.eu", "bankofengland.co.uk"];

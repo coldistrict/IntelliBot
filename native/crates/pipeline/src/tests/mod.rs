@@ -86,11 +86,11 @@ struct FakeSearch {
 }
 
 impl SearchClient for FakeSearch {
-    fn search(&self, _: &str, _: usize, _: &[String], _: &str) -> Result<Vec<SearchSource>> {
+    fn search(&self, _: &str, limit: usize, _: &[String], _: &str) -> Result<Vec<SearchSource>> {
         if self.is_down {
             return Err(Error::provider("ReadTimeout", "timed out"));
         }
-        Ok(self.results.clone())
+        Ok(self.results.iter().take(limit).cloned().collect())
     }
 }
 

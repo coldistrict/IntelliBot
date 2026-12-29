@@ -43,6 +43,18 @@ pub fn is_political(text: &str) -> bool {
     has_any(&text.to_lowercase(), cues::POLITICS)
 }
 
+/// The question as a news story would name it: without "Will" and without the deadline.
+pub fn news_subject(question: &str) -> String {
+    pattern!(
+        DEADLINE,
+        r"(?i)\s+(?:by|before|through|until|in|on|after|during)\s+(?:(?:the\s+)?end\s+of\s+)?(?:(?:january|february|march|april|may|june|july|august|september|october|november|december|q[1-4])\b(?:\s+\d{1,2}\b)?(?:,?\s+20\d{2}\b)?|20\d{2}\b)"
+    );
+    // Polymarket writes "US x Iran" for two sides.
+    let subject = DEADLINE.replace_all(question.trim_end_matches('?'), "").replace(" x ", " ");
+    let is_question_word = |word: &&str| cues::QUESTION_WORDS.contains(&word.to_lowercase().as_str());
+    py::words(&subject).skip_while(is_question_word).collect::<Vec<_>>().join(" ")
+}
+
 pub fn looks_binary(text: &str) -> bool {
     let lowered = text.to_lowercase();
     ["will ", "is ", "does "].iter().any(|start| lowered.starts_with(start))

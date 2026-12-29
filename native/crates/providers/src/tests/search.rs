@@ -35,8 +35,12 @@ fn a_search_asks_for_dates_and_reads_each_result() {
         ]
     );
     assert_eq!(found[0].metadata_json, json!({"score": 0.5, "favicon": null}));
-    let asked = &server.asked()[0];
+    let asked = &mut server.asked()[0];
     assert_eq!(asked.headers["authorization"], "Bearer dummy-key");
+    let left_out = asked.body.as_object_mut().unwrap().remove("exclude_domains").unwrap();
+    let left_out = left_out.as_array().unwrap();
+    assert!(left_out.contains(&json!("polymarket.com")) && left_out.contains(&json!("lines.com")));
+    assert!(left_out.len() <= 150, "Tavily takes no more");
     assert_eq!(
         asked.body,
         json!({
