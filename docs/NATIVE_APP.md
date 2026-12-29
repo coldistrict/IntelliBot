@@ -12,6 +12,15 @@ make native-app
 
 This builds `native/build/IntelliBot.app`. `./native/build.sh --debug` builds faster while changing code.
 
+### First use with your own research
+
+1. Quit the Python app. Only one of the two should use the database at a time.
+2. Put `DATABASE_URL` in `~/Library/Application Support/IntelliBot/settings.env`. Keep API keys out of this file.
+3. Copy the app to `~/Applications`, open it, and enter the API keys in its Settings.
+
+To restore a backup made with `pg_dump -Fc`, keep the table owners (no `--no-owner`). Otherwise the app cannot
+read the tables and reports an unknown database version.
+
 ## How it fits together
 
 ```
