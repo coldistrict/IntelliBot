@@ -9,8 +9,6 @@ use ib_core::values::ToJson;
 use ib_core::{Result, Session, py};
 use serde_json::{Value, json};
 
-use crate::values::sum;
-
 const VIRTUAL_STAKE: f64 = 100.0;
 const MIN_EXECUTABLE_PRICE: f64 = 0.001;
 const BUCKETS: [(&str, f64, f64); 5] = [
@@ -200,7 +198,7 @@ fn summary(rows: &[Resolved]) -> Value {
     let after = pick(|row| row.user_after);
     let blind = pick(|row| row.blind.filter(|_| row.current_blind));
     let earlier_blind = pick(|row| row.blind.filter(|_| !row.current_blind));
-    let total_pnl = py::round(sum(trades.iter().copied()), 2);
+    let total_pnl = py::round(py::sum(trades.iter().copied()), 2);
     let roi = py::round(total_pnl / (VIRTUAL_STAKE * trades.len() as f64), 4);
     json!({
         "resolved_runs": rows.len(),
@@ -258,14 +256,14 @@ fn slices(rows: &[Resolved], key: fn(&Resolved) -> &'static str) -> Vec<Value> {
             "avg_model_brier": average(&rows.iter().filter_map(|row| row.model).collect::<Vec<_>>()),
             "direction_hit_rate": rate(rows.iter().filter_map(|row| row.hit)),
             "trades": trades.len(),
-            "total_pnl": py::round(sum(trades), 2),
+            "total_pnl": py::round(py::sum(trades), 2),
         })
     };
     groups.into_iter().map(slice).collect()
 }
 
 fn average(values: &[f64]) -> Option<f64> {
-    (!values.is_empty()).then(|| round_score(sum(values.iter().copied()) / values.len() as f64))
+    (!values.is_empty()).then(|| round_score(py::sum(values.iter().copied()) / values.len() as f64))
 }
 
 fn rate(hits: impl Iterator<Item = bool>) -> Option<f64> {

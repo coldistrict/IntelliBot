@@ -247,6 +247,8 @@ fn samples_run_together_and_each_has_its_own_cache_entry() {
     assert!(server.asked().iter().all(|asked| asked.body["reasoning_effort"] == "medium"));
     assert!(server.asked().iter().all(|asked| asked.body.get("sample").is_none()));
     assert_eq!(run.events().iter().filter(|event| event.cache_hit).count(), 5);
+    let saved = run.db.with(|s| s.query("SELECT input_hash FROM model_response_caches", &[])).unwrap();
+    assert_eq!(saved.len(), 5);
 }
 
 #[test]
