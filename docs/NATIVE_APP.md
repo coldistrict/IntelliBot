@@ -16,7 +16,8 @@ This builds `native/build/IntelliBot.app`. `./native/build.sh --debug` builds fa
 
 1. Quit the Python app. Only one of the two should use the database at a time.
 2. Put `DATABASE_URL` in `~/Library/Application Support/IntelliBot/settings.env`. Keep API keys out of this file.
-3. Copy the app to `~/Applications`, open it, and enter the API keys in its Settings.
+3. Copy the app to `~/Applications` and open it. In its Settings, enter the API keys or choose **Copy Keys From the Old App**.
+   `~/Applications/IntelliBot.app/Contents/MacOS/IntelliBot --copy-keys` does the same. It never shows a key or replaces a saved one.
 
 To restore a backup made with `pg_dump -Fc`, keep the table owners (no `--no-owner`). Otherwise the app cannot
 read the tables and reports an unknown database version.
