@@ -3,8 +3,12 @@
 //! The page comes from a search result, so nothing in it is trusted: its size, its nesting and
 //! the time to load it are limited, and the work grows only with the length of the page.
 
+use std::sync::LazyLock;
+
 use html5gum::{DefaultEmitter, StartTag, Token, Tokenizer};
 use ib_core::ports::PageReader;
+use ib_core::py;
+use regex::Regex;
 
 use crate::http::Http;
 
@@ -98,7 +102,6 @@ const CLUTTER_NAMES: &[&str] = &[
     "editsection",
     "footer",
     "menu",
-    "meta",
     "modal",
     "nav",
     "navbar",
@@ -122,8 +125,20 @@ const CLUTTER_NAMES: &[&str] = &[
     "widget",
 ];
 /// These count anywhere in a name, such as `SiteCookieNotice`.
-const CLUTTER_PARTS: &[&str] =
-    &["advert", "breadcrumb", "cookie", "newsletter", "paywall", "recommend", "sidebar", "subscri"];
+const CLUTTER_PARTS: &[&str] = &[
+    "advert",
+    "article-meta",
+    "breadcrumb",
+    "cookie",
+    "entry-meta",
+    "newsletter",
+    "paywall",
+    "post-meta",
+    "recommend",
+    "sidebar",
+    "subscri",
+    "wp-meta",
+];
 const ARTICLE_NAMES: &[&str] = &[
     "articlebody",
     "articlecontent",
@@ -315,7 +330,7 @@ impl Page {
             let inside = self.elements[main].children.iter().find_map(|child| match child {
                 Child::Element(index) => {
                     let element = &self.elements[*index];
-                    let holds_most = !element.dropped && element.prose * 100 >= whole * 85 && whole > 0;
+                    let holds_most = !element.dropped && element.prose * 100 >= whole * 95 && whole > 0;
                     (holds_most && CONTAINERS.contains(&element.tag.as_str())).then_some(*index)
                 }
                 Child::Text(_) => None,
@@ -420,7 +435,10 @@ impl Lines {
     }
 
     fn end(&mut self) {
-        let text = self.current.split_whitespace().collect::<Vec<_>>().join(" ");
+        // Soft hyphens and other characters that are never seen would only split words.
+        static UNSEEN: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"[\p{C}&&[^\s\x1c-\x1f]]").expect("a valid pattern"));
+        let text = py::words(&UNSEEN.replace_all(&self.current, "")).collect::<Vec<_>>().join(" ");
         let only_links = !self.heading && self.linked * 10 >= text.len() * 8 && text.len() < 200;
         if !text.is_empty() && !only_links {
             let text = if self.item { format!("- {text}") } else { text };
