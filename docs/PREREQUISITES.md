@@ -2,26 +2,28 @@
 
 ## First start
 
-Use a POSIX shell with Git, Node.js 22, pnpm 10.33.0, uv, Python 3.12 and Docker Compose v2 or newer with `--wait` support. Start Docker Desktop or your Docker engine. The [backend pins Python 3.12](../backend/.python-version). If needed, install that version with `uv python install 3.12`. The first install needs network access for dependencies and the PostgreSQL 16 image.
+Use a POSIX shell with Git, Node.js 22, pnpm 10.33.0, uv, Python 3.12, `make` and Docker Compose v2 or newer with `--wait` support. Start Docker Desktop or your Docker engine. The [backend pins Python 3.12](../backend/.python-version). If needed, install that version with `uv python install 3.12`. The first install needs network access for dependencies and the PostgreSQL 16 image.
 
-Follow [Run locally](../README.md#run-locally) in a new checkout. The example configuration is enough for browsing. Check that ports 3000, 8000 and 5432 are free. Always run the commands from the repository root.
+Follow [Run locally](../README.md#run-locally) in a new checkout. The example configuration is enough for browsing. Check that ports 3000 and 5432 are free. Always run the commands from the repository root.
 
 | Address | Expected response |
 | --- | --- |
 | `http://localhost:3000` | The Polymarket Copilot research desk |
-| `http://localhost:8000/api/health` | JSON with `"status":"ok"` |
-| `http://localhost:8000/docs` | FastAPI's interactive API reference |
+| `http://localhost:3000/api/health` | JSON with `"status":"ok"` |
+| `http://localhost:3000/docs` | FastAPI's interactive API reference |
 
 The health route checks the server process. Open **History** to check database access. If the desk reports a feed outage, check the public network connection separately. A new installation has no saved forecasts or demo data.
 
-Stop the dev servers with Ctrl+C. Stop PostgreSQL with `docker compose stop postgres`. To return, run `docker compose up -d --wait postgres`, then `pnpm dev`. After pulling updates, repeat the dependency and migration commands before starting the servers.
+Stop the app with Ctrl+C. Stop PostgreSQL with `docker compose stop postgres`. To return, run `docker compose up -d --wait postgres`, then `make start`. After pulling updates, repeat the dependency and migration commands before starting the app.
+
+To change the code, run `pnpm dev` instead. It reloads the pages on port 3000 and the API on port 8000. Stop `make start` first, because each one runs its own analysis worker.
 
 ## Configuration and data
 
-- Copy [`.env.example`](../.env.example) only if the root `.env` is absent. Check for conflicting exported environment variables. Restart the backend after provider changes. Match `FRONTEND_URL` to the browser origin, including the hostname. Restart the frontend after changing `NEXT_PUBLIC_API_BASE_URL`, or rebuild for production. Only put public values in `NEXT_PUBLIC_*`.
-- The frontend, backend and database bind to loopback. Keep them there. Anyone who can reach this unauthenticated API can read research or start billable runs. Use one backend worker. It dispatches analyses and runs scheduled checks in the same process.
-- The Compose project owns the `postgres-data` volume. It holds claims, source text, reports, journal entries, model cache, execution records and outcomes. Stopping containers keeps this data. Deleting the volume loses it. Bookmarks are in browser local storage and can include a market title and image URL.
-- For a separate database in another checkout, set a unique `COMPOSE_PROJECT_NAME` **and** `POSTGRES_CONTAINER_NAME` in that checkout's root `.env` before starting Compose. If the database port is busy, change `POSTGRES_PORT` and the port in `DATABASE_URL` together. Confirm the target database before migrating. Stop the first frontend and API before reusing their ports.
+- Copy [`.env.example`](../.env.example) only if the root `.env` is absent. Check for conflicting exported environment variables. Restart the backend after provider changes. `FRONTEND_URL` and `NEXT_PUBLIC_API_BASE_URL` only matter for `pnpm dev`, where the pages and the API use different ports. Match `FRONTEND_URL` to the browser origin, including the hostname. Only put public values in `NEXT_PUBLIC_*`.
+- The app and database bind to loopback. Keep them there. Anyone who can reach this unauthenticated API can read research or start billable runs. Use one backend worker. It dispatches analyses and runs scheduled checks in the same process.
+- The Compose project owns the `postgres-data` volume. It holds claims, source text, reports, journal entries, model cache, execution records and outcomes. Stopping containers keeps this data. Deleting the volume loses it. Bookmarks are in browser local storage and can include a market title and image URL. The browser keeps them per address, so `localhost:3000` and `127.0.0.1:3000` have separate lists.
+- For a separate database in another checkout, set a unique `COMPOSE_PROJECT_NAME` **and** `POSTGRES_CONTAINER_NAME` in that checkout's root `.env` before starting Compose. If the database port is busy, change `POSTGRES_PORT` and the port in `DATABASE_URL` together. Confirm the target database before migrating. Stop the first app before reusing its port, or choose another with `make start PORT=3100`.
 - Keep credentials, database backups, browser state, logs and reports private. The repository ignores the root `.env`. A clone does not include the database, provider keys or browser storage.
 
 ## Network and optional providers
@@ -56,8 +58,7 @@ The default per-run checks are 200 model calls, 500,000 tokens, $5 estimated mod
 Run the [verification commands](../README.md#verify-without-provider-keys) after installing the locked dependencies. Use a clean environment and the blank provider entries from `.env.example`.
 
 - Backend checks run Ruff, mypy and pytest. Temporary SQLite databases and controlled provider responses cover research, matching, journal isolation, failures, resolution and scoring. The [CI workflow](../.github/workflows/ci.yml) separately applies migrations to PostgreSQL.
-- Frontend checks run ESLint, TypeScript, Vitest and the Next.js production build. The API contract test uses uv to export FastAPI's schema. After intentional schema edits, run `pnpm --filter frontend generate:api-types` and review the generated diff.
-- For a production preview after building, stop development servers. Start the [API](../backend/README.md) in one terminal and `pnpm --filter frontend start` in another.
+- Frontend checks run ESLint, TypeScript, Vitest and the static page build. The API contract test uses uv to export FastAPI's schema. After intentional schema edits, run `pnpm --filter frontend generate:api-types` and review the generated diff.
 
 ### Browser check without research keys
 

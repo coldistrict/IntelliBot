@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRight, ChartSpline, History, RefreshCw, Search, TrendingUp } from "lucide-react";
 
 import { fetchAnalyses, fetchPublicMarkets, PublicMarket } from "@/lib/api";
+import { marketPath } from "@/lib/routes";
 import { useResource } from "@/lib/use-resource";
 import { cn } from "@/lib/utils";
 import { AnalysisRows } from "@/components/analysis/analysis-rows";
@@ -56,7 +57,7 @@ function MarketSearch() {
 
 function Spotlight({ market, updated }: { market: PublicMarket; updated?: Date }) {
   const bookmarks = useSavedMarkets();
-  const href = `/markets/${encodeURIComponent(market.polymarket_id)}`;
+  const href = marketPath(market.polymarket_id);
   return (
     <Panel className="flex flex-col gap-5 p-4 sm:p-6">
       <div className="flex items-center gap-3.5">

@@ -30,7 +30,7 @@ Use the **Decision journal** to record your own view. The [scoreboard](docs/manu
 
 ## Run locally
 
-Use a POSIX shell with Git, Node.js 22, pnpm 10.33.0, uv, Python 3.12 and a running Docker engine with Compose.
+Use a POSIX shell with Git, Node.js 22, pnpm 10.33.0, uv, Python 3.12, `make` and a running Docker engine with Compose.
 
 ```sh
 git clone https://github.com/coldistrict/IntelliBot.git
@@ -40,20 +40,20 @@ pnpm install --frozen-lockfile
 uv sync --project backend --locked
 docker compose up -d --wait postgres
 pnpm --filter backend db:upgrade
-pnpm dev
+make start
 ```
 
-Open `http://localhost:3000`. **No keys are needed** to browse public markets, inspect price history or save bookmarks. Try **New analysis** with a custom claim. Reports without usable external sources are marked invalid and excluded from scoring.
+`make start` builds the pages when they have changed, then runs the whole app from one Python process. Open `http://localhost:3000`. **No keys are needed** to browse public markets, inspect price history or save bookmarks. Try **New analysis** with a custom claim. Reports without usable external sources are marked invalid and excluded from scoring.
 
 For web research and model analysis, configure Tavily and OpenAI in the root `.env`. xAI and FRED are optional. Market search, research and resolution checks use the network. Questions and evidence can reach external providers. Analysis and reruns can incur charges.
 
 Keep the unauthenticated app on loopback. PostgreSQL stores research locally. Press Ctrl+C and run `docker compose stop postgres` to stop without deleting it.
 
-[Setup, privacy and costs](docs/PREREQUISITES.md) · [FastAPI backend](backend/README.md) · [Next.js frontend](frontend/app)
+[Setup, privacy and costs](docs/PREREQUISITES.md) · [FastAPI backend](backend/README.md) · [Next.js pages](frontend/app)
 
 ## Verify without provider keys
 
-After installing dependencies, stop the dev servers and run these checks from the repository root.
+After installing dependencies, stop the app and run these checks from the repository root.
 
 ```sh
 pnpm --filter backend typecheck

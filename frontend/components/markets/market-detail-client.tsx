@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
 import { ArrowLeft, ArrowUpRight, FileText, History, RefreshCw, Sparkles } from "lucide-react";
 import { createManualAnalysis, fetchAnalyses, fetchPublicMarket } from "@/lib/api";
+import { analysisPath } from "@/lib/routes";
 import { useResource } from "@/lib/use-resource";
 import { Badge } from "@/components/ui/badge";
 import { DataState } from "@/components/ui/data-state";
@@ -35,7 +36,7 @@ export function MarketDetailClient({
     setActionError(undefined);
     try {
       const result = await createManualAnalysis({ include_premium: false, polymarket_market_id: polymarketId });
-      router.push(`/analyses/${result.request.id}`);
+      router.push(analysisPath(result.request.id));
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Could not start analysis.");
       setStarting(false);
@@ -114,7 +115,7 @@ export function MarketDetailClient({
               </div>
             </div>
             <div className="flex flex-wrap justify-between gap-2 text-xs text-slateText"><span>Spread {formatPercent(market.spread)}</span><span>Market ID {market.polymarket_id}</span></div>
-            {running ? <Link href={`/analyses/${running.id}`} className="primary-action w-full">Open active analysis</Link> :
+            {running ? <Link href={analysisPath(running.id)} className="primary-action w-full">Open active analysis</Link> :
               <button type="button" onClick={() => void analyze()} className="primary-action w-full" disabled={!open || starting || (history.loading && !history.data)}>
                 <Sparkles size={16} />{cached ? "Live prices unavailable" : !open ? "Market closed" : starting ? "Starting…" : "Analyze this market"}
               </button>}
@@ -124,7 +125,7 @@ export function MarketDetailClient({
             {runs.length > 0 && <div className="border-t border-line pt-4">
               <h3 className="flex items-center gap-2 text-sm"><History size={16} />Already analyzed</h3>
               {runs.map((item) => (
-                <Link key={item.id} href={`/analyses/${item.id}`} className="mt-3 flex items-center justify-between gap-2 text-sm hover:text-brand">
+                <Link key={item.id} href={analysisPath(item.id)} className="mt-3 flex items-center justify-between gap-2 text-sm hover:text-brand">
                   {formatDate(item.updated_at)}
                   <Badge variant={item.status === "complete" ? "yes" : item.status === "failed" ? "no" : "warning"}>{item.status}</Badge>
                 </Link>

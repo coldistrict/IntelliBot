@@ -10,6 +10,7 @@ import {
   fetchCalibrationScoreboard,
   refreshCalibrationOutcomes,
 } from "@/lib/api";
+import { analysisPath } from "@/lib/routes";
 import { Badge } from "@/components/ui/badge";
 import { DataState } from "@/components/ui/data-state";
 import { Panel } from "@/components/ui/panel";
@@ -359,7 +360,7 @@ export function ScoreboardClient() {
                     <tr key={row.analysis_run_id}>
                       <td className="max-w-[22rem]">
                         <Link
-                          href={`/analyses/${row.analysis_request_id}`}
+                          href={analysisPath(row.analysis_request_id)}
                           className="font-semibold text-ink underline-offset-2 hover:underline"
                         >
                           {row.title}
@@ -416,7 +417,7 @@ export function ScoreboardClient() {
             {scoreboard?.pending.map((row) => (
               <Link
                 key={row.analysis_run_id}
-                href={`/analyses/${row.analysis_request_id}`}
+                href={analysisPath(row.analysis_request_id)}
                 className="flex flex-wrap items-center justify-between gap-3 py-3 transition hover:bg-black/[0.015]"
               >
                 <div className="min-w-0">

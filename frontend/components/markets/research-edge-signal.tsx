@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { ResearchEdgeSignal } from "@/lib/api";
+import { analysisPath } from "@/lib/routes";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
@@ -96,7 +97,7 @@ export function ResearchEdgeSignalCard({
       ) : null}
       {showLink && signal.analysis_id ? (
         <Link
-          href={`/analyses/${signal.analysis_id}`}
+          href={analysisPath(signal.analysis_id)}
           className="mt-3 inline-flex text-xs font-semibold text-pine underline decoration-pine/30 underline-offset-4"
         >
           Review the research

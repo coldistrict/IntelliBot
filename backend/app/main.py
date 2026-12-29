@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.router import api_router
 from app.config.settings import get_settings
+from app.pages import add_pages
 from app.services.analysis_dispatch import get_analysis_dispatcher
 from app.services.analysis_pipeline import get_analysis_processor
 from app.services.outcome_refresh_scheduler import start_outcome_scheduler
@@ -59,3 +60,4 @@ app.add_middleware(
 )
 
 app.include_router(api_router)
+add_pages(app)

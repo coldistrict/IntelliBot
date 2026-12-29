@@ -57,9 +57,6 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      # frontend scripts load the gitignored root .env via dotenv-cli.
-      - name: Create empty .env
-        run: touch .env
       - name: Lint
         run: pnpm --filter frontend lint
       - name: Typecheck

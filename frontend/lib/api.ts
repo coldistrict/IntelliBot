@@ -1,7 +1,10 @@
 import type { components } from "@/lib/generated/api-types";
 
-export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
+// Built pages come from the backend itself, so they call the address they were opened
+// from. `next dev` runs on another port and needs the backend's full address.
+export const API_BASE_URL = process.env.NODE_ENV === "production"
+  ? ""
+  : process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
 type Schema<TName extends keyof components["schemas"]> = components["schemas"][TName];
 

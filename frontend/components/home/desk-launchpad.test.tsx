@@ -73,8 +73,8 @@ describe("DeskLaunchpad", () => {
     await waitFor(() => expect(fetchPriceHistory).toHaveBeenCalledWith("10", "1m"));
     fireEvent.click(screen.getByRole("button", { name: /Bitcoin/ }));
     await waitFor(() => expect(fetchPriceHistory).toHaveBeenCalledWith("11", "1m"));
-    expect(screen.getByRole("link", { name: "View market" })).toHaveAttribute("href", "/markets/1");
-    expect(screen.getByText("Fed rate cut?").closest("a")).toHaveAttribute("href", "/analyses/1");
+    expect(screen.getByRole("link", { name: "View market" })).toHaveAttribute("href", "/markets/view?id=1");
+    expect(screen.getByText("Fed rate cut?").closest("a")).toHaveAttribute("href", "/analyses/view?id=1");
     expect(screen.queryByText("900001")).not.toBeInTheDocument();
   });
 

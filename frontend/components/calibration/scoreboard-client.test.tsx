@@ -181,7 +181,7 @@ describe("ScoreboardClient", () => {
     expect(screen.queryByText(/Model is beating the market price/)).not.toBeInTheDocument();
     expect(screen.getByText("YES @ 50%")).toBeInTheDocument();
     expect(screen.getByText("Pending market")).toBeInTheDocument();
-    expect(screen.getByText("Won market").closest("a")).toHaveAttribute("href", "/analyses/11");
+    expect(screen.getByText("Won market").closest("a")).toHaveAttribute("href", "/analyses/view?id=11");
   });
 
   it("shows earlier blind reads in their own row only when some exist", async () => {

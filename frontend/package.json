@@ -3,10 +3,9 @@
   "private": true,
   "scripts": {
     "dev": "dotenv -e ../.env -- next dev --hostname 127.0.0.1",
-    "build": "dotenv -e ../.env -- next build",
+    "build": "next build",
     "generate:api-types": "node ./scripts/generate-api-types.mjs",
     "lint": "eslint .",
-    "start": "dotenv -e ../.env -- next start --hostname 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
