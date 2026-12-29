@@ -83,6 +83,7 @@ struct MarketsScreen: View {
                 if !markets.items.isEmpty { Button("Clear Filter") { markets.filter = .all } }
                 if markets.next != nil { more }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             table(rows)
             Divider()

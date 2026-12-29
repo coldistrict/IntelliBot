@@ -44,6 +44,7 @@ Swift screens  ──  two C functions, JSON  ──  Rust core  ──  Postgre
 | Its own web page reader in place of Trafilatura | Trafilatura needs Python. The extracted text can differ slightly on complex pages. |
 | Bookmarks in the app's own preferences | They were private to each browser before, so there is nothing to share. |
 | The journal is a plain column, not a system inspector | Next to the sidebar in a narrow window, the system inspector made the app crash. |
+| After a database outage the app takes its lock back and continues stopped analyses | Otherwise a second copy could open and pay for the same analyses again. |
 | Its own app identity and log file | The old and new app can be installed side by side. |
 
 ## Proof that it matches Python
@@ -75,31 +76,32 @@ time, and Python uses up a document number for a page that it then throws away.
 Tick a line only after it worked in the native window.
 
 **Overview**
-- [ ] Trending markets, one per event, with the price chart and 1 day, 1 week, 1 month and all-time ranges
-- [ ] Market search, saved markets, recent analyses
+- [x] Trending markets, one per event, with the price chart and 1 day, 1 week, 1 month and all-time ranges
+- [x] Market search, saved markets, recent analyses
 
 **Markets**
-- [ ] Browse, search, sort and filter live markets, load more, save
-- [ ] High-chance return card and research edge signal
-- [ ] Market detail: prices, chart, rules, past analyses, Analyze, open on Polymarket
+- [x] Browse, search, sort and filter live markets, load more, save
+- [x] High-chance return card and research edge signal
+- [x] Market detail: prices, chart, rules, past analyses, Analyze, open on Polymarket
 
 **New analysis**
-- [ ] Claim, address or market, template, options, match preview and explicit choice
+- [x] Claim, address or market, template, options, match preview and explicit choice
 
 **Report**
-- [ ] Progress while it runs, partial results, failure and rerun
-- [ ] Forecast, brief, evidence, sources, social signal, blind read, how it was calculated
-- [ ] Execution ledger, decision journal (before and after), review
+- [x] Progress while it runs, partial results, failure and rerun
+- [x] Forecast, brief, evidence, sources, social signal, blind read, how it was calculated
+- [x] Execution ledger, decision journal (before and after), review
 
 **History and scoreboard**
 - [x] Search, status and template filters, pages
-- [ ] Scoreboard with every section, and Check for resolutions
+- [x] Scoreboard with every section, and Check for resolutions
 
 **App**
-- [ ] Settings: API keys in the Keychain, provider status, Check keys, billing
-- [ ] Quit warning during an analysis
-- [ ] Clear message and retry when the database is not running
-- [ ] Outside links open in the default browser
-- [ ] Log file and Show Log
-- [ ] Interrupted analyses continue, scheduled outcome checks run
-- [ ] Limits on calls, tokens, cost and time
+- [x] Settings: provider status, Check keys, billing
+- [ ] Typing and saving a key in Settings, then Quit and Reopen. The Keychain code passed a direct test with made-up values
+- [x] Quit warning during an analysis
+- [x] Clear message and retry when the database is not running
+- [ ] Outside links open in the default browser. Written, not clicked yet
+- [x] Log file and Show Log
+- [x] Interrupted analyses continue, scheduled outcome checks run
+- [x] Limits on calls, tokens, cost and time
