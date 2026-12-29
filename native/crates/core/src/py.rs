@@ -59,6 +59,10 @@ pub fn parse_time(text: &str) -> Option<DateTime<Utc>> {
 
 /// The current time in microseconds, which is what PostgreSQL stores.
 pub fn now() -> DateTime<Utc> {
+    #[cfg(feature = "testing")]
+    if let Some(time) = crate::testing::stopped_clock() {
+        return time;
+    }
     let now = Utc::now();
     now.with_nanosecond(now.nanosecond() / 1000 * 1000).unwrap_or(now)
 }

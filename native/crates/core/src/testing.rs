@@ -1,9 +1,11 @@
 //! Disposable databases for tests. Needs the `testing` feature and a local PostgreSQL.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use chrono::{DateTime, Utc};
 use postgres::{Client, NoTls};
 
 use crate::{Database, Settings};
@@ -62,4 +64,15 @@ impl Drop for TestDb {
 pub fn settings(values: &[(&str, &str)]) -> Arc<Settings> {
     let values: HashMap<_, _> = values.iter().copied().collect();
     Arc::new(Settings::from_source(|name| values.get(name).map(|value| value.to_string())))
+}
+
+thread_local!(static CLOCK: Cell<Option<DateTime<Utc>>> = const { Cell::new(None) });
+
+/// From here on, `py::now` answers `time` in this test.
+pub fn stop_clock(time: DateTime<Utc>) {
+    CLOCK.set(Some(time));
+}
+
+pub(crate) fn stopped_clock() -> Option<DateTime<Utc>> {
+    CLOCK.get()
 }

@@ -65,6 +65,7 @@ Swift screens  ──  two C functions, JSON  ──  Rust core  ──  Postgre
 | Rust tests, ported from `backend/tests` | `cd native && cargo test --workspace` |
 | Swift logic tests | `native/test-app.sh` |
 | Both, with formatting and lint | `make native-test` |
+| Every read answer, against the saved Python answers | `cargo test -p ib-engine saved_answers` |
 | Every read answer, on one database | `native/tools/compare_reads.py` with `DATABASE_URL` set to a copy |
 | Whole analyses on the same canned replies, including every request sent | `native/tools/compare_runs.py`, see below |
 
@@ -91,8 +92,12 @@ Other known differences, which these runs do not show:
 - Error messages from FRED never contain the address, which holds the key.
 - Pages over 10 MB or slower than 20 seconds are given up.
 
-The report's audit math, display summary and progress have no Rust unit tests of their own. The two
-comparison tools cover them.
+Both comparison tools import `backend/`, so they end with the Python app. What stays is
+`crates/engine/saved`: a small database of invented analyses and the 87 answers that the Python app
+gave from it on December 29, 2026. A Rust test compares every report, ledger, progress, list and
+scoreboard answer with them. It differs from Python only in the wording of four "not valid" messages.
+When an answer changes on purpose, `SAVE_ANSWERS=1 cargo test -p ib-engine saved_answers` stores the
+new ones, and the commit says why.
 
 ## Feature checklist
 
