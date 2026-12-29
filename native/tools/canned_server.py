@@ -14,6 +14,7 @@ import random
 import re
 import sys
 from datetime import UTC, datetime, timedelta
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
 from urllib.parse import parse_qs, urlparse
@@ -39,7 +40,12 @@ TAILS = [
 ]
 
 
+REAL: list[str] = []  # Sentences from saved research, if the caller has any.
+
+
 def sentence(rng: random.Random, topic: str) -> str:
+    if REAL and rng.random() < 0.8:
+        return rng.choice(REAL)
     text = f"{rng.choice(SUBJECTS)} {rng.choice(VERBS)} {rng.choice(OBJECTS)} {rng.choice(TAILS)}"
     if topic and rng.random() < 0.5:
         text += f", which bears on {topic}"
@@ -168,7 +174,7 @@ def page(rng: random.Random, url: str) -> tuple[int, str, str]:
         return 404, "text/html", "<html><body>Not found</body></html>"
     if kind < 0.4:
         return 200, "text/plain; charset=utf-8", "\n\n".join(paragraph(rng, topic) for _ in range(5))
-    body = "\n".join(f"<p>{paragraph(rng, topic, 5)}</p>" for _ in range(rng.choice([1, 6, 9])))
+    body = "\n".join(f"<p>{escape(paragraph(rng, topic, 5))}</p>" for _ in range(rng.choice([1, 6, 9])))
     return 200, "text/html; charset=utf-8", (
         f"<!doctype html><html><head><title>{topic}</title></head><body>"
         f"<nav><a href='/'>Home</a> <a href='/news'>News</a></nav>"

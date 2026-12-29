@@ -1,7 +1,8 @@
 import AppKit
 import Observation
 
-enum Section: String, CaseIterable, Identifiable {
+/// The places in the sidebar.
+enum Destination: String, CaseIterable, Identifiable {
     case overview = "Overview", markets = "Markets", history = "History", scoreboard = "Scoreboard"
     case newAnalysis = "New Analysis"
 
@@ -33,10 +34,24 @@ final class AppModel {
     }
 
     private(set) var phase = Phase.starting
-    var section = Section.overview {
-        didSet { if section != oldValue { path = [] } }
+    /// Why the database cannot be used, when it stopped while the app was open.
+    private(set) var outage: String?
+    private(set) var running = 0
+    /// Changes when every visible screen should load again.
+    private(set) var reloads = 0
+    /// Changes when the user asks for the search field.
+    private(set) var searches = 0
+
+    var destination = Destination.overview {
+        didSet { if destination != oldValue { path = [] } }
     }
     var path: [Route] = []
+    var draft = AnalysisDraft()
+    let markets = MarketBrowser()
+    let bookmarks = Bookmarks()
+
+    /// Open the app again after this quit, so that it uses new keys.
+    @ObservationIgnored var reopens = false
 
     var engine: Engine? { if case .ready(let engine) = phase { engine } else { nil } }
 
@@ -60,8 +75,77 @@ final class AppModel {
         }
     }
 
-    func open(_ route: Route, in section: Section? = nil) {
-        if let section { self.section = section }
+    /// Count the running analyses. The question needs only the database, so it also tells
+    /// whether that still works.
+    func check() async {
+        struct Active: Decodable { var count: Int }
+        guard let engine else { return }
+        do {
+            let active: Active = try await engine.call("analyses.active_count")
+            running = active.count
+            if outage != nil {
+                outage = nil
+                reload()
+            }
+        } catch let error as EngineError where error.isUnavailable {
+            outage = error.detail
+        } catch {}
+    }
+
+    func watch() async {
+        while !Task.isCancelled {
+            await check()
+            try? await Task.sleep(for: .seconds(4))
+        }
+    }
+
+    /// The screens with a search field.
+    var hasSearch: Bool { path.isEmpty && [.overview, .markets, .history].contains(destination) }
+
+    func reload() { reloads += 1 }
+    func focusSearch() { searches += 1 }
+
+    func open(_ route: Route, in destination: Destination? = nil) {
+        if let destination { self.destination = destination }
         path.append(route)
+    }
+
+    /// Start an analysis and open its report.
+    func analyze(_ parameters: [String: Parameter?], in destination: Destination? = nil) async throws {
+        guard let engine else { return }
+        let queued: QueuedAnalysis = try await engine.call("analyses.create", parameters)
+        open(.analysis(queued.request.id), in: destination)
+        await check()
+    }
+
+    func analyze(market id: String) async throws {
+        try await analyze(["polymarket_market_id": .text(id), "include_premium": false])
+    }
+
+    func showMarkets(searching text: String = "", view: MarketBrowser.View = .trending) {
+        markets.show(view, searching: text)
+        destination = .markets
+        path = []
+    }
+
+    func openLog() { NSWorkspace.shared.open(Self.log) }
+}
+
+/// Markets the user saved, kept in the settings of the app.
+@Observable @MainActor
+final class Bookmarks {
+    private static let key = "savedMarkets"
+    private(set) var all: [Bookmark]
+
+    init() {
+        let saved = UserDefaults.standard.data(forKey: Self.key)
+        all = saved.flatMap { try? JSONDecoder().decode([Bookmark].self, from: $0) } ?? []
+    }
+
+    func contains(_ id: String) -> Bool { all.contains { $0.id == id } }
+
+    func toggle(_ market: Bookmark) {
+        if contains(market.id) { all.removeAll { $0.id == market.id } } else { all.insert(market, at: 0) }
+        UserDefaults.standard.set(try? JSONEncoder().encode(all), forKey: Self.key)
     }
 }
