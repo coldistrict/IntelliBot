@@ -30,7 +30,6 @@ def ids(table: str) -> list[int]:
 def requests() -> list[tuple[str, str, dict]]:
     """Python address, Rust method and its parameters."""
     pairs = [
-        ("/api/calibration/scoreboard", "calibration.scoreboard", {}),
         ("/api/providers/status", "providers.status", {}),
         ("/api/providers/billing", "providers.billing", {}),
     ]

@@ -47,7 +47,7 @@ final class AppModel {
     }
     var path: [Route] = []
     var draft = AnalysisDraft()
-    let markets = MarketBrowser()
+    let markets = MarketBrowser(storage: .standard)
     let bookmarks = Bookmarks()
 
     /// Open the app again after this quit, so that it uses new keys.
@@ -66,10 +66,26 @@ final class AppModel {
         return (Bundle.main.infoDictionary?["ProjectFolder"] as? String).map { $0 + "/.env" }
     }
 
+    private static let secondBackupKey = "secondBackupFolder"
+
+    /// Where the daily copies of the database go.
+    private static var backupFolders: [String: String] {
+        let folder = ProcessInfo.processInfo.environment["INTELLIBOT_BACKUPS"]
+            ?? URL.applicationSupportDirectory.appending(path: "IntelliBot/backups/daily").path
+        return ["BACKUP_FOLDER": folder, "SECOND_BACKUP_FOLDER": UserDefaults.standard.string(forKey: secondBackupKey) ?? ""]
+    }
+
+    /// Also keep a copy in another folder, or stop that with `nil`.
+    func setSecondBackupFolder(_ folder: URL?) async throws -> Backup? {
+        UserDefaults.standard.set(folder?.path, forKey: Self.secondBackupKey)
+        return try await engine?.call("backup.second_folder", ["folder": folder.map { .text($0.path) }])
+    }
+
     func start() async {
         phase = .starting
         do {
-            phase = .ready(try await Engine.open(environmentFile: Self.environmentFile, values: Keys.all()))
+            let values = Keys.all().merging(Self.backupFolders) { key, _ in key }
+            phase = .ready(try await Engine.open(environmentFile: Self.environmentFile, values: values))
         } catch {
             phase = .failed(error.localizedDescription)
         }

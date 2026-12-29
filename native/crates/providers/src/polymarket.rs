@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Datelike, TimeDelta, Utc};
 use ib_core::ports::{MarketRecord, MarketSource, PricePoint};
-use ib_core::{Error, Result, Settings, py};
+use ib_core::{Error, Result, Settings, parallel, py};
 use serde_json::Value;
 
 use crate::http::{Http, path_part};
@@ -18,7 +18,26 @@ const CLOSING_SOON_LEAD: TimeDelta = TimeDelta::hours(48);
 const USUAL_BATCHES: usize = 3;
 const MAX_BATCHES: usize = 6;
 
-pub const VIEWS: &[&str] = &["popular", "trending", "liquidity", "closing_soon", "newest"];
+pub const VIEWS: &[&str] = &["popular", "trending", "liquidity", "closing_soon", "newest", WORTH_RESEARCHING];
+/// Open questions that research can help with and that soon have an answer to learn from.
+pub const WORTH_RESEARCHING: &str = "worth_researching";
+/// The topics of that view, with the numbers Polymarket gives them. A market in several
+/// topics is shown under the first one.
+pub const TOPICS: [(&str, &str, &[&str]); 7] = [
+    ("economy", "Economy", &["100328", "120"]),
+    ("tech", "Tech", &["1401", "439"]),
+    ("world", "World", &["100265", "101970"]),
+    ("politics", "Politics", &["2"]),
+    ("culture", "Culture", &["596"]),
+    ("sports", "Sports", &["1"]),
+    ("crypto", "Crypto", &["21"]),
+];
+/// How often someone posts, which words they say, or where Polymarket's own odds will be.
+const COUNTING_TAGS: [&str; 3] = ["tweets-markets", "mention-markets", "derivatives"];
+const RESEARCH_DAYS: [i64; 2] = [3, 30];
+const OPEN_QUESTION: std::ops::RangeInclusive<f64> = 0.1..=0.9;
+const MAX_SPREAD: f64 = 0.05;
+const MIN_LIQUIDITY: f64 = 5000.0;
 pub const INTERVALS: &[&str] = &["1d", "1w", "1m", "max"];
 
 pub struct Polymarket {
@@ -119,6 +138,44 @@ impl Polymarket {
             (start, batch_cursor) = (0, next);
         }
         Ok(Page { items: records.items, next_cursor: Some(format!("{start}.{batch_cursor}")) })
+    }
+
+    /// The most traded markets of these topics that are worth researching.
+    pub fn worth_researching(&self, topics: &[&str]) -> Result<Vec<MarketRecord>> {
+        if !self.enabled {
+            return Ok(Vec::new());
+        }
+        let [from, to] = RESEARCH_DAYS.map(|days| py::now() + TimeDelta::days(days));
+        let chosen = TOPICS.iter().filter(|(key, _, _)| topics.contains(key));
+        let tags: Vec<_> =
+            chosen.flat_map(|(_, title, tags)| tags.iter().map(move |tag| (*title, *tag))).collect();
+        let found = parallel::map(&tags, |(title, tag)| {
+            let query = [
+                ("closed", "false".to_string()),
+                ("limit", "100".to_string()),
+                ("order", "volume24hr".to_string()),
+                ("ascending", "false".to_string()),
+                ("end_date_min", py::isoformat(from)),
+                ("end_date_max", py::isoformat(to)),
+                ("liquidity_num_min", MIN_LIQUIDITY.to_string()),
+                ("tag_id", tag.to_string()),
+                ("include_tag", "true".to_string()),
+            ];
+            let found = self.fetch(&self.markets_url, "/markets/keyset", &query).unwrap_or_default();
+            let rows = found["markets"]
+                .as_array()
+                .ok_or_else(|| Error::MarketFeed("Polymarket is temporarily unavailable.".into()))?;
+            let usable = rows.iter().filter(|row| is_binary(row) && !only_counts(row));
+            let records =
+                usable.map(|row| MarketRecord { category: Some(title.to_string()), ..record(row, None) });
+            Ok(records.collect::<Vec<_>>())
+        })?;
+        let mut records = Records::default();
+        for record in found.into_iter().flatten().filter(|record| is_open_question(record, from, to)) {
+            records.add(record);
+        }
+        records.items.sort_by(|a, b| b.volume_24h.unwrap_or(0.0).total_cmp(&a.volume_24h.unwrap_or(0.0)));
+        Ok(records.items)
     }
 
     fn public_search(&self, query: &str, limit: usize) -> Option<Value> {
@@ -269,6 +326,20 @@ fn search_records(found: &Value, limit: usize) -> Vec<MarketRecord> {
     }
     records.items.truncate(limit);
     records.items
+}
+
+fn only_counts(market: &Value) -> bool {
+    let mut tags = market["tags"].as_array().into_iter().flatten();
+    tags.any(|tag| tag["slug"].as_str().is_some_and(|slug| COUNTING_TAGS.contains(&slug)))
+}
+
+/// Not nearly settled, cheap enough to trade, and over in a few days or weeks.
+fn is_open_question(record: &MarketRecord, from: DateTime<Utc>, to: DateTime<Utc>) -> bool {
+    let middle = record.yes_bid.zip(record.yes_ask).map(|(bid, ask)| (bid + ask) / 2.0);
+    middle.is_some_and(|price| OPEN_QUESTION.contains(&price))
+        && record.spread.is_some_and(|spread| spread <= MAX_SPREAD)
+        && record.liquidity.is_some_and(|liquidity| liquidity >= MIN_LIQUIDITY)
+        && record.expiry_at.is_some_and(|expiry| (from..=to).contains(&expiry))
 }
 
 fn is_binary(market: &Value) -> bool {

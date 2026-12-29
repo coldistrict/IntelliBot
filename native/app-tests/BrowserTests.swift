@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 @MainActor @Suite struct BrowserTests {
@@ -63,6 +64,32 @@ import Testing
         browser.show(.saved, searching: "fed")
         #expect(browser.view == .trending)
         #expect(!browser.showsSaved)
+    }
+
+    @Test func asksAgainWhenTheTopicsChange() async throws {
+        var topics: [Parameter?] = []
+        func fetch(_ question: [String: Parameter?]) throws -> MarketList {
+            topics.append(question["topics"] ?? nil)
+            return try page("1")
+        }
+        browser.show(.worthResearching)
+        await browser.load(fetch)
+        browser.topics = [.politics, .culture, .economy]
+        await browser.load(fetch)
+        browser.show(.trending)
+        await browser.load(fetch)
+        browser.show(.worthResearching, searching: "fed")
+        await browser.load(fetch)
+        #expect(topics == [.text("economy,tech,world,politics"), .text("economy,politics,culture"), nil, nil])
+    }
+
+    @Test func remembersTheTopics() throws {
+        let storage = try #require(UserDefaults(suiteName: "IntelliBotTests"))
+        defer { storage.removePersistentDomain(forName: "IntelliBotTests") }
+        MarketBrowser(storage: storage).topics = [.world]
+        #expect(MarketBrowser(storage: storage).topics == [.world])
+        MarketBrowser(storage: storage).topics = []
+        #expect(MarketBrowser(storage: storage).topics.isEmpty)
     }
 
     @Test func filtersWhatIsLoaded() async throws {

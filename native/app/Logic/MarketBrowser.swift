@@ -8,11 +8,12 @@ final class MarketBrowser {
     typealias Fetch = ([String: Parameter?]) async throws -> MarketList
 
     enum View: String, CaseIterable, Identifiable {
-        case trending, popular, liquidity, closingSoon = "closing_soon", newest, saved
+        case trending, worthResearching = "worth_researching", popular, liquidity, closingSoon = "closing_soon", newest, saved
         var id: Self { self }
         var title: String {
             switch self {
             case .trending: "Trending"
+            case .worthResearching: "Worth researching"
             case .popular: "Popular"
             case .liquidity: "High liquidity"
             case .closingSoon: "Closing soon"
@@ -32,6 +33,14 @@ final class MarketBrowser {
             }
         }
     }
+    /// What the markets worth researching are about.
+    enum Topic: String, CaseIterable, Identifiable {
+        case economy, tech, world, politics, culture, sports, crypto
+        var id: Self { self }
+        var title: String { rawValue.capitalized }
+        /// News research says little about a match or the price of a coin next week.
+        static let usual: Set<Topic> = [.economy, .tech, .world, .politics]
+    }
     struct Row: Identifiable {
         var market: Market
         var result: HighChanceReturn
@@ -43,12 +52,25 @@ final class MarketBrowser {
     var typed = ""
     var filter = Filter.all
     var settings = ReturnSettings()
+    var topics: Set<Topic> { didSet { storage?.set(topics.map(\.rawValue).sorted(), forKey: Self.topicsKey) } }
     private(set) var items: [Market] = []
     private(set) var next: String?
     private(set) var problem: String?
     private(set) var isLoading = false
     private var turn = 0
     private var loaded: [String]?
+    private let storage: UserDefaults?
+    private static let topicsKey = "researchTopics"
+
+    /// The chosen topics are kept in `storage`.
+    init(storage: UserDefaults? = nil) {
+        self.storage = storage
+        topics = storage?.stringArray(forKey: Self.topicsKey).map { Set($0.compactMap(Topic.init)) } ?? Topic.usual
+    }
+
+    private var topicList: String { Topic.allCases.filter(topics.contains).map(\.rawValue).joined(separator: ",") }
+    /// Changes when there is something else to load.
+    var question: [String] { [view.rawValue, query] + (showsWorthResearching ? [topicList] : []) }
 
     /// `22 matching of 30 loaded`, under the title of the window.
     var note: String {
@@ -64,6 +86,7 @@ final class MarketBrowser {
     }
 
     var showsSaved: Bool { view == .saved && query.isEmpty }
+    var showsWorthResearching: Bool { view == .worthResearching && query.isEmpty }
     var rows: [Row] { items.map { Row(market: $0, result: HighChanceReturn($0, settings)) } }
 
     func rows(_ filter: Filter) -> [Row] {
@@ -84,7 +107,7 @@ final class MarketBrowser {
 
     /// Load the first page, unless it is on screen already.
     func load(again: Bool = false, _ fetch: Fetch) async {
-        let question = [view.rawValue, query]
+        let question = question
         if showsSaved || (question == loaded && !again) { return }
         if question != loaded { (items, next) = ([], nil) }
         loaded = question
@@ -102,7 +125,7 @@ final class MarketBrowser {
         do {
             let page: MarketList = try await fetch([
                 "q": query.isEmpty ? nil : .text(query), "view": .text(view.rawValue), "limit": 70,
-                "cursor": cursor.map { .text($0) },
+                "cursor": cursor.map { .text($0) }, "topics": showsWorthResearching ? .text(topicList) : nil,
             ])
             guard mine == turn else { return }
             var seen = Set(cursor == nil ? [] : items.map(\.id))

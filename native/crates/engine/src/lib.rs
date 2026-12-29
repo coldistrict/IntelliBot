@@ -5,6 +5,7 @@
 
 mod analyses;
 mod audit;
+mod backup;
 pub mod dispatch;
 mod ffi;
 mod report;
@@ -21,6 +22,7 @@ use ib_providers::{Api, Providers};
 use serde_json::Value;
 
 use analyses::Analyses;
+use backup::Backups;
 use dispatch::{Dispatcher, Work};
 
 /// A tool that only reads never becomes the owner.
@@ -37,6 +39,7 @@ pub struct Engine {
     owner: Mutex<Owner>,
     analyses: Analyses,
     api: Arc<Api>,
+    backups: Arc<Backups>,
 }
 
 impl Engine {
@@ -67,15 +70,18 @@ impl Engine {
         let analyses =
             Analyses { dispatcher: Dispatcher::new(database.clone(), work), database: database.clone() };
         let api = Arc::new(Api::new(settings.clone(), database.clone()));
-        Ok(Self { settings, database, owner: Mutex::new(Owner::None), analyses, api })
+        let folders = (settings.backup_folder.as_deref(), settings.second_backup_folder.as_deref());
+        let backups = Arc::new(Backups::new(database.clone(), folders.0, folders.1));
+        Ok(Self { settings, database, owner: Mutex::new(Owner::None), analyses, api, backups })
     }
 
-    /// Continue interrupted analyses and begin the outcome checks. Both write to the database.
+    /// Continue interrupted analyses, and begin the outcome checks and the backups.
     pub fn start(&self) -> Result<()> {
         self.own(&mut lock(&self.owner))?;
         if self.settings.outcome_refresh_enabled {
             self.api.start_outcome_refresh();
         }
+        self.backups.start();
         Ok(())
     }
 
@@ -135,6 +141,7 @@ impl Engine {
         }
         self.analyses
             .call(method, &Params(params))
+            .or_else(|| self.backups.call(method, &Params(params)))
             .or_else(|| self.api.call(method, params))
             .unwrap_or_else(|| Err(Error::api(404, format!("Unknown method {method}."))))
     }

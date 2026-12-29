@@ -81,13 +81,11 @@ struct ScoreboardScreen: View {
         return Page(width: 1100) {
             Card {
                 Columns(minimum: 200, spacing: 24) {
-                    Figure("Resolved runs", big: "\(summary.resolvedRuns)",
-                        note: "\(summary.pendingRuns) awaiting resolution, \(summary.unlinkedRuns) without a linked market")
-                    Figure("Brier: model vs market", big: "\(Format.brier(summary.headToHeadModelBrier)) vs \(Format.brier(summary.headToHeadMarketBrier))",
-                        note: summary.verdict)
-                    Figure("Direction hit rate", big: Format.wholePercent(summary.directionHitRate),
-                        note: Format.count(summary.directionCalls, "directional call") + " scored")
-                    Figure("Simulated profit", big: Format.signedMoney(summary.totalPnl), tone: Tone(summary.totalPnl),
+                    Figure("Resolved markets", big: "\(summary.resolvedMarkets)",
+                        note: "\(Format.count(summary.resolvedRuns, "run")) on them, \(summary.pendingRuns) awaiting resolution, \(summary.unlinkedRuns) without a linked market")
+                    Figure("Model or market", big: summary.verdict.title, note: summary.verdict.note)
+                    Figure("Direction right", big: summary.hitRate, note: "Forecasts above or below 50% on the right side")
+                    Figure("Simulated profit", big: Format.signedMoney(summary.totalPnl), tone: summary.profitTone,
                         note: "\(Format.count(summary.tradeCount, "trade")) at $100, \(summary.tradeWins) won, "
                             + (summary.roiPerTrade.map { "\(Format.percent($0)) per trade" } ?? "no result yet"))
                 }
@@ -116,7 +114,7 @@ struct ScoreboardScreen: View {
 
     private func scores(_ summary: Scoreboard.Summary) -> some View {
         Card("Brier scores") {
-            Text("Lower is more accurate. Always forecasting 50% scores 0.25, the dashed line. Sample sizes differ by row.")
+            Text("Lower is more accurate. Always forecasting 50% scores 0.25, the dashed line. Each market counts once, with its first forecast.")
                 .font(.callout).foregroundStyle(.secondary)
             Grid(horizontalSpacing: 18, verticalSpacing: 12) {
                 ForEach(summary.scores) { score in
@@ -124,7 +122,7 @@ struct ScoreboardScreen: View {
                         Text(score.label).gridColumnAlignment(.leading)
                         bar(score).accessibilityHidden(true)
                         Text(Format.brier(score.brier)).fontWeight(.semibold).gridColumnAlignment(.trailing)
-                        Text(Format.count(score.runs, "run")).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+                        Text(Format.count(score.markets, "market")).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
                     }
                     .monospacedDigit()
                     .accessibilityElement(children: .combine)
@@ -132,6 +130,7 @@ struct ScoreboardScreen: View {
             }
             Divider()
             Columns(minimum: 170, spacing: 14) {
+                Figure("Your decisions right", summary.userAfterCalls == 0 ? "—" : "\(summary.userAfterHits) of \(summary.userAfterCalls)")
                 Figure("Eligible forecasts", "\(summary.publishedForecasts)")
                 Figure("Distinct markets", "\(summary.distinctMarkets)")
                 Figure("Repeated forecasts", "\(summary.repeatedForecasts)")
@@ -161,7 +160,7 @@ struct ScoreboardScreen: View {
 
     private func buckets(_ buckets: [Scoreboard.Bucket]) -> some View {
         Card("Forecasts and actual outcomes") {
-            grid(["Forecast", "Runs", "Average forecast", "Resolved Yes"], buckets) {
+            grid(["Forecast", "Markets", "Average forecast", "Resolved Yes"], buckets) {
                 [$0.label, "\($0.count)", Format.nearPercent($0.avgPHat), Format.wholePercent($0.actualYesRate)]
             }
         }
@@ -169,9 +168,9 @@ struct ScoreboardScreen: View {
 
     private func slices(_ title: String, _ slices: [Scoreboard.Slice]) -> some View {
         Card(title) {
-            if slices.isEmpty { Text("No resolved runs in this view yet.").foregroundStyle(.secondary) } else {
-                grid(["", "Runs", "Brier", "Hit rate", "Profit"], slices) {
-                    [Format.sentence($0.key), "\($0.resolvedRuns)", Format.brier($0.avgModelBrier), Format.wholePercent($0.directionHitRate),
+            if slices.isEmpty { Text("No resolved markets in this view yet.").foregroundStyle(.secondary) } else {
+                grid(["", "Markets", "Brier", "Hit rate", "Profit"], slices) {
+                    [Format.sentence($0.key), "\($0.markets)", Format.brier($0.avgModelBrier), Format.wholePercent($0.directionHitRate),
                         Format.signedMoney($0.totalPnl)]
                 }
             }

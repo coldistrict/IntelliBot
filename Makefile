@@ -1,6 +1,6 @@
 PORT ?= 3000
 
-.PHONY: install backend-sync pages start mac-app native-app native-test dev build typecheck db-up db-down
+.PHONY: install backend-sync pages start mac-app native-app native-install native-test dev build typecheck db-up db-down
 
 install:
 	pnpm install
@@ -24,6 +24,9 @@ mac-app: pages
 # Build the Rust and Swift app. See docs/NATIVE_APP.md.
 native-app:
 	./native/build.sh
+
+native-install:
+	./native/install.sh
 
 native-test:
 	cd native && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
