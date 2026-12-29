@@ -1,0 +1,77 @@
+# Native Mac app
+
+`native/` holds IntelliBot as one Mac app: a core in Rust and screens in Swift. It uses no Python, Node, browser or local web server while it runs. The Python app in `backend/` and `frontend/` is still the reference and stays until the native app has replaced it.
+
+## Build and run
+
+You need an Apple silicon Mac with macOS 15 or newer, Apple's command line tools (`xcode-select --install`), Rust (`brew install rustup && rustup default stable`) and a running [PostgreSQL 16 server](PREREQUISITES.md#postgresql-without-docker).
+
+```sh
+make native-app
+```
+
+This builds `native/build/IntelliBot.app`. `./native/build.sh --debug` builds faster while changing code.
+
+## How it fits together
+
+```
+Swift screens  ──  two C functions, JSON  ──  Rust core  ──  PostgreSQL
+                                                  └───────  OpenAI, xAI, Tavily, FRED, Polymarket
+```
+
+| Part | Holds |
+| --- | --- |
+| `native/app` | The windows, menus, Keychain and bookmarks. |
+| `crates/engine` | The functions Swift calls, reports, the journal and the worker that runs analyses. |
+| `crates/pipeline` | One analysis, from the question to the published forecast. |
+| `crates/providers` | Every outside service, plus markets, the scoreboard, outcome checks and billing. |
+| `crates/core` | What the others share: tables, settings, the ledger and its limits, scoring, cache keys. |
+
+- **Boundary.** The core is a static library linked into the app. Swift sends a method and JSON, such as `analyses.get` and `{"id": 47}`. An answer has the same JSON shape as the Python API, so the two can be compared directly.
+- **Database.** The same PostgreSQL schema. The core creates the tables in an empty database and refuses a version it does not know. It never migrates one.
+- **Threads.** The core uses plain threads, like the Python worker. Up to six model calls run at once, and no database transaction stays open while one waits.
+- **One owner.** A lock in the database stops a second native app from using it. While a program that sets no connection name, such as the Python app, is connected, unfinished analyses are left alone. Otherwise both could pay for the same run.
+- **Settings.** Keychain keys come first, then the environment, then `~/Library/Application Support/IntelliBot/settings.env` or, without that file, the project's `.env`.
+- **SwiftUI without Xcode.** The macOS 27 SDK needs a compiler plugin that only Xcode has, so the build uses the macOS 26.5 SDK from the command line tools.
+
+## Proof that it matches Python
+
+| Check | Command |
+| --- | --- |
+| Rust tests, ported from `backend/tests` | `cd native && cargo test --workspace` |
+| Every read answer, on one database | `native/tools/compare_reads.py` |
+| Whole analyses on the same canned replies, including every request sent | `native/tools/compare_runs.py` |
+
+## Feature checklist
+
+Tick a line only after it worked in the native window.
+
+**Overview**
+- [ ] Trending markets, one per event, with the price chart and 1 day, 1 week, 1 month and all-time ranges
+- [ ] Market search, saved markets, recent analyses
+
+**Markets**
+- [ ] Browse, search, sort and filter live markets, load more, save
+- [ ] High-chance return card and research edge signal
+- [ ] Market detail: prices, chart, rules, past analyses, Analyze, open on Polymarket
+
+**New analysis**
+- [ ] Claim, address or market, template, options, match preview and explicit choice
+
+**Report**
+- [ ] Progress while it runs, partial results, failure and rerun
+- [ ] Forecast, brief, evidence, sources, social signal, blind read, how it was calculated
+- [ ] Execution ledger, decision journal (before and after), review
+
+**History and scoreboard**
+- [x] Search, status and template filters, pages
+- [ ] Scoreboard with every section, and Check for resolutions
+
+**App**
+- [ ] Settings: API keys in the Keychain, provider status, Check keys, billing
+- [ ] Quit warning during an analysis
+- [ ] Clear message and retry when the database is not running
+- [ ] Outside links open in the default browser
+- [ ] Log file and Show Log
+- [ ] Interrupted analyses continue, scheduled outcome checks run
+- [ ] Limits on calls, tokens, cost and time

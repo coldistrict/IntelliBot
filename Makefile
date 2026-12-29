@@ -1,6 +1,6 @@
 PORT ?= 3000
 
-.PHONY: install backend-sync pages start mac-app dev build typecheck db-up db-down
+.PHONY: install backend-sync pages start mac-app native-app dev build typecheck db-up db-down
 
 install:
 	pnpm install
@@ -20,6 +20,10 @@ start: pages
 # Build IntelliBot.app, a Mac window that starts and stops the app by itself.
 mac-app: pages
 	./mac/build.sh
+
+# Build the Rust and Swift app. See docs/NATIVE_APP.md.
+native-app:
+	./native/build.sh
 
 # Two reloading servers for changing the code: pages on 3000, API on 8000.
 dev:
