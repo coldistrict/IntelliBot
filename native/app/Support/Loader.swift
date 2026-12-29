@@ -26,19 +26,28 @@ final class Loader<Value: Sendable> {
         isLoading = false
     }
 
+    func change(_ edit: (inout Value) -> Void) {
+        guard var value else { return }
+        edit(&value)
+        self.value = value
+    }
+
     func clear() {
         latest += 1
         (value, problem, updated, isLoading) = (nil, nil, nil, false)
     }
 }
 
-extension View {
-    /// Run `work` when the screen appears or `id` changes, then again after each `seconds`.
-    /// Hidden or minimized windows do not refresh.
-    func refreshing<ID: Equatable>(
-        _ id: ID, every seconds: Double? = nil, _ work: @escaping @MainActor () async -> Void
-    ) -> some View {
-        task(id: id) {
+/// Run `work` when the screen appears, when `id` changes, on Reload, and after each `seconds`.
+/// Hidden or minimized windows do not refresh.
+private struct Refreshing<ID: Hashable>: ViewModifier {
+    let id: ID
+    let seconds: Double?
+    let work: @MainActor () async -> Void
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        content.task(id: [AnyHashable(id), AnyHashable(app.reloads)]) {
             await work()
             while let seconds, !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(seconds))
@@ -46,4 +55,31 @@ extension View {
             }
         }
     }
+}
+
+extension View {
+    func refreshing(
+        _ id: some Hashable, every seconds: Double? = nil, _ work: @escaping @MainActor () async -> Void
+    ) -> some View {
+        modifier(Refreshing(id: id, seconds: seconds, work: work))
+    }
+}
+
+/// A search field that Find… (⌘F) reaches.
+private struct Searching: ViewModifier {
+    @Binding var text: String
+    let prompt: String
+    @Environment(AppModel.self) private var app
+    @FocusState private var isFocused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .searchable(text: $text, prompt: prompt)
+            .searchFocused($isFocused)
+            .onChange(of: app.searches) { isFocused = true }
+    }
+}
+
+extension View {
+    func searching(_ text: Binding<String>, prompt: String) -> some View { modifier(Searching(text: text, prompt: prompt)) }
 }

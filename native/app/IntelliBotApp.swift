@@ -5,28 +5,50 @@ struct IntelliBotApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 
     var body: some Scene {
+        let app = delegate.app
         Window("IntelliBot", id: "main") {
-            MainWindow().environment(delegate.app)
+            MainWindow().environment(app).opensOnlyWebPages()
         }
         .defaultSize(width: 1240, height: 860)
         .commands {
             CommandGroup(after: .appSettings) {
-                Button("Show Log") { NSWorkspace.shared.open(AppModel.log) }
+                Button("Show Log") { app.openLog() }
             }
             CommandGroup(replacing: .newItem) {
-                Button("New Analysis") { delegate.app.section = .newAnalysis }.keyboardShortcut("n")
+                Button("New Analysis") { app.destination = .newAnalysis; app.path = [] }.keyboardShortcut("n")
+            }
+            CommandGroup(after: .textEditing) {
+                Button("Find…") { app.focusSearch() }
+                    .keyboardShortcut("f")
+                    .disabled(!app.hasSearch)
+            }
+            SidebarCommands()
+            CommandGroup(before: .sidebar) {
+                Button("Reload") { app.reload() }.keyboardShortcut("r")
             }
             CommandMenu("Go") {
-                ForEach(Array(Section.allCases.enumerated()), id: \.element) { index, section in
-                    Button(section.rawValue) { delegate.app.section = section; delegate.app.path = [] }
+                ForEach(Array(Destination.allCases.dropLast().enumerated()), id: \.element) { index, destination in
+                    Button(destination.rawValue) { app.destination = destination; app.path = [] }
                         .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
                 }
                 Divider()
-                Button("Back") { _ = delegate.app.path.popLast() }
+                Button("Back") { _ = app.path.popLast() }
                     .keyboardShortcut("[")
-                    .disabled(delegate.app.path.isEmpty)
+                    .disabled(app.path.isEmpty)
             }
+            CommandGroup(replacing: .help) {}
         }
+
+        Settings {
+            SettingsWindow().environment(app).opensOnlyWebPages()
+        }
+    }
+}
+
+extension View {
+    /// Links open in the default browser, and only when they are web pages.
+    fileprivate func opensOnlyWebPages() -> some View {
+        environment(\.openURL, OpenURLAction { webAddress($0.absoluteString) == nil ? .discarded : .systemAction })
     }
 }
 
@@ -43,17 +65,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_: Notification) {
-        Task { await app.start() }
+        Task {
+            await Self.waitForEarlierApp()
+            await app.start()
+            await app.watch()
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
-        guard let engine = app.engine else { return .terminateNow }
+        guard app.engine != nil else { return .terminateNow }
         Task {
-            struct Active: Decodable { var count: Int }
-            let active: Active? = try? await engine.call("analyses.active_count")
-            NSApp.reply(toApplicationShouldTerminate: Self.mayQuit(running: active?.count ?? 0))
+            await app.check()
+            let quits = Self.mayQuit(running: app.running)
+            if quits, app.reopens { await Self.openAgain() }
+            app.reopens = false
+            NSApp.reply(toApplicationShouldTerminate: quits)
         }
         return .terminateLater
     }
@@ -69,27 +97,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "Quit Anyway")
         return alert.runModal() == .alertSecondButtonReturn
     }
+
+    // MARK: Opening again
+
+    private static let waitOption = "-waitForProcess"
+
+    /// Start a second copy, which waits for this one to end and release the database.
+    private static func openAgain() async {
+        let options = NSWorkspace.OpenConfiguration()
+        options.createsNewApplicationInstance = true
+        options.arguments = [waitOption, "\(ProcessInfo.processInfo.processIdentifier)"]
+        options.environment = ProcessInfo.processInfo.environment
+        _ = try? await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: options)
+    }
+
+    private static func waitForEarlierApp() async {
+        let earlier = pid_t(UserDefaults.standard.integer(forKey: String(waitOption.dropFirst())))
+        guard earlier > 0 else { return }
+        for _ in 0..<100 where kill(earlier, 0) == 0 { try? await Task.sleep(for: .milliseconds(100)) }
+    }
 }
 
 struct MainWindow: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        switch app.phase {
-        case .starting:
-            ProgressView("Starting…").frame(minWidth: 760, minHeight: 500)
-        case .failed(let reason):
-            ContentUnavailableView {
-                Label(reason, systemImage: "externaldrive.badge.xmark")
-            } description: {
-                Text("Your research is safe. Start PostgreSQL, then try again. Details are in the log.")
-            } actions: {
-                Button("Try Again") { Task { await app.start() } }.buttonStyle(.borderedProminent)
-                Button("Show Log") { NSWorkspace.shared.open(AppModel.log) }
+        Group {
+            switch app.phase {
+            case .starting: ProgressView("Starting…")
+            case .failed(let reason): DatabaseProblem(reason: reason) { await app.start() }
+            case .ready(let engine):
+                ZStack {
+                    // Keep the screens, so that nothing typed is lost during an outage.
+                    ReadyWindow(engine: engine).disabled(app.outage != nil).opacity(app.outage == nil ? 1 : 0)
+                    if let reason = app.outage { DatabaseProblem(reason: reason) { await app.check() } }
+                }
             }
-            .frame(minWidth: 760, minHeight: 500)
-        case .ready(let engine):
-            ReadyWindow(engine: engine)
+        }
+        .frame(minWidth: 860, minHeight: 540)
+    }
+}
+
+private struct DatabaseProblem: View {
+    let reason: String
+    let retry: () async -> Void
+    @Environment(AppModel.self) private var app
+    @State private var isTrying = false
+
+    var body: some View {
+        ContentUnavailableView {
+            Label(reason, systemImage: "externaldrive.badge.xmark")
+        } description: {
+            Text("Your research is safe. Start PostgreSQL, then try again. Details are in the log.")
+        } actions: {
+            Button("Try Again") {
+                isTrying = true
+                Task { await retry(); isTrying = false }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(isTrying)
+            Button("Show Log") { app.openLog() }
         }
     }
 }
@@ -101,8 +168,11 @@ private struct ReadyWindow: View {
     var body: some View {
         @Bindable var app = app
         NavigationSplitView {
-            List(selection: Binding { app.section } set: { if let new = $0 { app.section = new } }) {
-                ForEach(Section.allCases) { Label($0.rawValue, systemImage: $0.symbol) }
+            List(selection: Binding { app.destination } set: { if let new = $0 { app.destination = new } }) {
+                ForEach(Destination.allCases) { place in
+                    Label(place.rawValue, systemImage: place.symbol)
+                        .badge(place == .history ? app.running : 0)
+                }
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 260)
             .safeAreaInset(edge: .bottom) {
@@ -115,19 +185,21 @@ private struct ReadyWindow: View {
             NavigationStack(path: $app.path) {
                 root.navigationDestination(for: Route.self) { route in
                     switch route {
-                    case .analysis(let id): Text("Analysis \(id)")
-                    case .market(let id): Text("Market \(id)")
+                    case .analysis(let id): ReportScreen(id: id, engine: engine).id(route)
+                    case .market(let id): MarketScreen(id: id, engine: engine).id(route)
                     }
                 }
             }
         }
-        .frame(minWidth: 860, minHeight: 540)
     }
 
     @ViewBuilder private var root: some View {
-        switch app.section {
+        switch app.destination {
+        case .overview: OverviewScreen(engine: engine)
+        case .markets: MarketsScreen(engine: engine)
         case .history: HistoryScreen(engine: engine)
-        default: ContentUnavailableView(app.section.rawValue, systemImage: app.section.symbol)
+        case .scoreboard: ScoreboardScreen(engine: engine)
+        case .newAnalysis: NewAnalysisScreen(engine: engine)
         }
     }
 }
