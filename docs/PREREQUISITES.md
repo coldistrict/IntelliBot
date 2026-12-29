@@ -80,7 +80,7 @@ The default per-run checks are 200 model calls, 500,000 tokens, $5 estimated mod
 
 Run the [verification commands](../README.md#verify-without-provider-keys) after installing the locked dependencies. Use a clean environment and the blank provider entries from `.env.example`.
 
-- Backend checks run Ruff, mypy and pytest. Temporary SQLite databases and controlled provider responses cover research, matching, journal isolation, failures, resolution and scoring. The [CI workflow](../.github/workflows/ci.yml) separately applies migrations to PostgreSQL.
+- Backend checks run Ruff, mypy and pytest. Temporary SQLite databases and controlled provider responses cover research, matching, journal isolation, failures, resolution and scoring. The [CI workflow](../.github/workflows/ci.yml) separately applies migrations to PostgreSQL. Its Mac job runs `make native-test` and builds the native app.
 - Frontend checks run ESLint, TypeScript, Vitest and the static page build. The API contract test uses uv to export FastAPI's schema. After intentional schema edits, run `pnpm --filter frontend generate:api-types` and review the generated diff.
 
 ### Browser check without research keys
