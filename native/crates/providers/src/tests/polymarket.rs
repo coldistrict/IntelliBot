@@ -267,3 +267,59 @@ fn near_ties_and_other_dates_or_thresholds_do_not_link_by_themselves() {
     let raise = named("3", "Will the Fed increase interest rates by 25 bps in January 2027?");
     assert!(!matching::assess(&raise.title.replace("increase", "decrease"), &raise).auto_link);
 }
+
+/// One event with a market for each price, as the feed lists them.
+fn bitcoin_prices() -> Value {
+    let price = |(id, title): (usize, &str)| market(json!({"id": id, "question": title}));
+    let titles = [
+        "Will Bitcoin reach $100,000 in December?",
+        "Will Bitcoin reach $82,500 in December?",
+        "Will Bitcoin reach $47,500 in December?",
+        "Will Bitcoin dip to $50,000 in December?",
+        "Will Bitcoin dip to $47,500 in December?",
+    ];
+    let markets: Vec<_> = (1..).zip(titles).map(price).collect();
+    json!({"events": [{"slug": "btc", "title": "What price will Bitcoin hit in December?", "markets": markets}]})
+}
+
+fn searched(answer: &Value, query: &str, limit: usize) -> Vec<String> {
+    let page = feed(vec![answer.clone()]).1.discover(Some(query), "trending", limit, None).unwrap();
+    page.items.into_iter().map(|record| record.polymarket_id).collect()
+}
+
+#[test]
+fn a_search_shows_the_market_with_all_its_words_and_numbers_first() {
+    let found = |query: &str, limit| searched(&bitcoin_prices(), query, limit);
+    assert_eq!(found("Bitcoin dip to $47,500 in December", 70), ["5", "3", "4", "1", "2"]);
+    assert_eq!(found("bitcoin 47.5k", 70), ["3", "5", "1", "2", "4"]);
+    // The best one is not cut off, and a search that fits all of them equally keeps their order.
+    assert_eq!(found("Bitcoin dip to $47,500 in December", 1), ["5"]);
+    assert_eq!(found("bitcoin december", 70), ["1", "2", "3", "4", "5"]);
+}
+
+#[test]
+fn a_search_by_topic_keeps_the_order_of_the_events() {
+    let event = |slug: &str, titles: [&str; 2]| {
+        let markets = titles.map(|title| market(json!({"id": title, "question": title})));
+        json!({"slug": slug, "title": slug, "markets": markets})
+    };
+    let winner = ["Will the Jets win the NFL championship?", "Will the Bears win the NFL championship?"];
+    let shower = ["Will the shower at the Super Bowl be blue?", "Will the shower at the Super Bowl be red?"];
+    let answer = json!({"events": [event("winner", winner), event("shower", shower)]});
+    assert_eq!(searched(&answer, "super bowl 2027", 70), [winner, shower].concat());
+    assert_eq!(searched(&answer, "bears", 70), [winner[1], winner[0], shower[0], shower[1]]);
+}
+
+#[test]
+fn a_claim_is_also_searched_by_its_main_words_and_keeps_its_best_markets() {
+    let server = Server::new(|asked| {
+        let is_short = asked.query["q"] == "bitcoin decrease 47500 december";
+        (200, if is_short { bitcoin_prices() } else { json!({"events": []}) })
+    });
+    let feed = Polymarket::new(&server.settings(&[]), true);
+    let found = feed.search("Will Bitcoin fall to $47,500 in December?", 1).unwrap();
+    assert_eq!(found.iter().map(|record| record.polymarket_id.as_str()).collect::<Vec<_>>(), ["5"]);
+    let mut asked: Vec<_> = server.asked().iter().map(|asked| asked.query["q"].clone()).collect();
+    asked.sort();
+    assert_eq!(asked, ["Will Bitcoin fall to $47,500 in December?", "bitcoin decrease 47500 december"]);
+}

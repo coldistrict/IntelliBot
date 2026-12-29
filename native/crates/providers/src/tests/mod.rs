@@ -3,6 +3,7 @@
 
 mod api;
 mod billing;
+mod matching;
 mod models;
 mod pages;
 mod polymarket;

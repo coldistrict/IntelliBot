@@ -4,7 +4,7 @@
 
 Open **New Analysis** and supply a custom claim, a Polymarket URL or a numeric market ID. For an event with multiple markets, choose the specific Yes/No question in **Markets**. The [form](../native/app/Screens/NewAnalysisScreen.swift) also accepts a deadline, a template and source preferences.
 
-For claims, **Preview Market Matches** lets you check the wording before a run. The [matcher](../native/crates/core/src/matching.rs) checks entities, dates, thresholds and other terms. A high score can allow automatic linking. Conflicting terms or close alternatives can block it. Read the resolution rules yourself, especially for similar questions with different deadlines. Switch off **Link a matching market** to keep the claim separate.
+For claims, **Preview Market Matches** lets you check the wording before a run. The [matcher](../native/crates/core/src/matching.rs) links a market by itself only if its title asks the same question in other words, with the same direction, numbers, dates and names. Any other market has to be selected by hand. Read the resolution rules yourself, especially for similar questions with different deadlines. Switch off **Link a matching market** to keep the claim separate.
 
 An analysis joins a queue, and the report shows each stage as the [pipeline](../native/crates/pipeline/src/lib.rs) finishes it. Running a linked question again requests fresh market data. **History** opens the latest attempt. Earlier forecast records and journals stay separate.
 
