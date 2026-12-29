@@ -46,6 +46,15 @@ fn characters_that_are_never_seen_are_dropped() {
 }
 
 #[test]
+fn the_paragraphs_of_a_short_article_come_twice_as_in_python() {
+    let page = |count| format!("<article><h1>Title</h1><p>{}</p></article>", "x".repeat(count));
+    let (short, long) = ("x".repeat(243), "x".repeat(244));
+    assert_eq!(main_text(&page(243)).unwrap(), format!("Title\n{short}\n{short}"));
+    assert_eq!(main_text(&page(244)).unwrap(), format!("Title\n{long}"));
+    assert_eq!(main_text(&format!("<p>{short}</p>")).unwrap(), short);
+}
+
+#[test]
 fn a_data_page_keeps_its_latest_value() {
     let page = r#"<div id="meta-row"><p class="series-meta-label">Observations</p><div>
         <span class="series-meta-value">Nov 2026:</span> <span class="series-meta-value">3.88</span></div></div>

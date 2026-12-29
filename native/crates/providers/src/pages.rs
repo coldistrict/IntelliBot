@@ -48,9 +48,27 @@ pub fn main_text(html: &str) -> Option<String> {
         return None;
     }
     let main = page.main_element();
-    let text = page.text_of(main, false);
-    let text = if text.chars().count() < SHORT_TEXT { page.text_of(main, true) } else { text };
+    let mut lines = page.lines_of(main, false);
+    if length(&lines) < SHORT_TEXT {
+        let with_tables = page.lines_of(main, true);
+        if length(&with_tables) > length(&lines) {
+            lines = with_tables;
+        } else if page.elements[main].is_article {
+            // The Python app's reader looks at such an article a second time and keeps both results.
+            // That decides whether the article is long enough to use, so it is the same here.
+            let again: Vec<_> = lines.iter().filter(|(_, heading)| !heading).cloned().collect();
+            lines.extend(again);
+        }
+    }
+    let text = lines.into_iter().map(|(line, _)| line).collect::<Vec<_>>().join("\n");
     (!text.is_empty()).then_some(text)
+}
+
+/// A line and whether it is a heading.
+type Line = (String, bool);
+
+fn length(lines: &[Line]) -> usize {
+    lines.iter().map(|(line, _)| line.chars().count() + 1).sum::<usize>().saturating_sub(1)
 }
 
 enum Child {
@@ -342,7 +360,7 @@ impl Page {
         }
     }
 
-    fn text_of(&self, main: usize, with_tables: bool) -> String {
+    fn lines_of(&self, main: usize, with_tables: bool) -> Vec<Line> {
         let mut lines = Lines::default();
         self.write(main, with_tables, false, &mut lines);
         lines.end();
@@ -350,7 +368,7 @@ impl Page {
         while lines.done.last().is_some_and(|(_, heading)| *heading) {
             lines.done.pop();
         }
-        lines.done.into_iter().map(|(line, _)| line).collect::<Vec<_>>().join("\n")
+        lines.done
     }
 
     fn write(&self, index: usize, with_tables: bool, in_link: bool, lines: &mut Lines) {
@@ -419,7 +437,7 @@ impl Element {
 /// Collects text until a block ends, then keeps it as one line unless it is only links.
 #[derive(Default)]
 struct Lines {
-    done: Vec<(String, bool)>,
+    done: Vec<Line>,
     current: String,
     linked: usize,
     heading: bool,
