@@ -5,6 +5,7 @@ use std::path::Path;
 
 #[derive(Clone, Debug)]
 pub struct Settings {
+    /// Empty when nothing names a database. Guessing one could open the wrong research.
     pub database_url: String,
     pub openai_api_key: Option<Secret>,
     pub xai_api_key: Option<Secret>,
@@ -80,10 +81,7 @@ impl Settings {
             number(optional(name), default, |value: &f64| value.is_finite() && *value >= 0.0)
         };
         Self {
-            database_url: text(
-                "DATABASE_URL",
-                "postgresql://postgres:postgres@localhost:5432/polymarket_copilot",
-            ),
+            database_url: text("DATABASE_URL", ""),
             openai_api_key: secret("OPENAI_API_KEY"),
             xai_api_key: secret("XAI_API_KEY"),
             openai_admin_api_key: secret("OPENAI_ADMIN_API_KEY"),

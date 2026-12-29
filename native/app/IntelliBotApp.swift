@@ -147,7 +147,9 @@ private struct DatabaseProblem: View {
         ContentUnavailableView {
             Label(reason, systemImage: "externaldrive.badge.xmark")
         } description: {
-            Text("Your research is safe. Start PostgreSQL, then try again. Details are in the log.")
+            Text(reason.hasPrefix("No database is set")
+                ? "Write DATABASE_URL in Library/Application Support/IntelliBot/settings.env, then try again."
+                : "Your research is safe. Start PostgreSQL, then try again. Details are in the log.")
         } actions: {
             Button("Try Again") {
                 isTrying = true

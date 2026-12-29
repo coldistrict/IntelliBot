@@ -367,3 +367,11 @@ fn an_outage_gives_up_neither_the_lock_nor_the_analyses() {
     let request = AnalysisRequest::find(&mut s, request.id).unwrap().unwrap();
     assert_eq!(request.status, RequestStatus::Failed);
 }
+
+#[test]
+fn the_app_never_guesses_which_database_to_open() {
+    let problem =
+        crate::Engine::open(ib_core::Settings::from_source(|_| None)).err().expect("no database is set");
+    assert_eq!(problem.class(), "OperationalError");
+    assert!(problem.to_string().contains("No database is set"), "{problem}");
+}

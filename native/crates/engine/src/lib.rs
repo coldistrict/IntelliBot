@@ -43,6 +43,9 @@ impl Engine {
     /// Connect only. Nothing is written until `start`.
     pub fn open(settings: Settings) -> Result<Self> {
         let settings = Arc::new(settings);
+        if settings.database_url.is_empty() {
+            return Err(Error::Unavailable("No database is set for IntelliBot.".into()));
+        }
         let database = Database::new(&settings.database_url)?;
         database.prepare()?;
         let (work_settings, work_database) = (settings.clone(), database.clone());

@@ -45,6 +45,7 @@ Swift screens  ──  two C functions, JSON  ──  Rust core  ──  Postgre
 | Bookmarks in the app's own preferences | They were private to each browser before, so there is nothing to share. |
 | The journal is a plain column, not a system inspector | Next to the sidebar in a narrow window, the system inspector made the app crash. |
 | After a database outage the app takes its lock back and continues stopped analyses | Otherwise a second copy could open and pay for the same analyses again. |
+| Without `DATABASE_URL` the app stops with a message | The Python app's default is port 5432, which can be the wrong database. |
 | Its own app identity and log file | The old and new app can be installed side by side. |
 
 ## Proof that it matches Python
