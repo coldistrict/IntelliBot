@@ -37,17 +37,22 @@ impl SearchClient for Tavily {
         topic: &str,
     ) -> Result<Vec<SearchSource>> {
         let Some(key) = &self.key else { return Ok(Vec::new()) };
-        let body = json!({
+        let mut body = json!({
             "query": query,
             "topic": topic,
             "max_results": max_results,
             "include_domains": domains,
+            "exclude_domains": MARKET_SITES,
             "include_answer": false,
             "search_depth": "advanced",
             // General searches omit dates unless asked. Without one, an old article is
             // weighted by when it was fetched.
             "include_published_date": true,
         });
+        // Without a limit, news about a long story is mostly months old.
+        if topic == "news" && domains.is_empty() {
+            body["time_range"] = "month".into();
+        }
         let found =
             self.http.post(&format!("{}/search", self.base_url), Some(key), &body)?.success()?.json()?;
         let results = found["results"].as_array().into_iter().flatten().take(max_results);
@@ -78,9 +83,29 @@ fn published(text: &str) -> Option<DateTime<Utc>> {
 
 fn host(url: &str) -> String {
     let host = if url.contains("://") { url.split('/').nth(2).unwrap_or_default() } else { url };
-    host.to_lowercase()
+    // "www.bls.gov." is the same site as "www.bls.gov".
+    host.trim_end_matches('.').to_lowercase()
 }
 
+/// Sites that show prediction markets, betting odds or their own forecasts of the same questions.
+/// Leaving them out makes room for reporting. The pipeline recognizes the many others by their text.
+const MARKET_SITES: &[&str] = &[
+    "polymarket.com",
+    "kalshi.com",
+    "predictit.org",
+    "manifold.markets",
+    "metaculus.com",
+    "smarkets.com",
+    "betfair.com",
+    "oddschecker.com",
+    "electionbettingodds.com",
+    "lines.com",
+    "futuresearch.ai",
+    "wyldmarkets.com",
+    "predictioncircle.com",
+    "alphio.ai",
+    "probly.com",
+];
 const PAYWALLED: &[&str] = &["wsj.com", "nytimes.com", "ft.com"];
 const CENTRAL_BANKS: &[&str] =
     &["federalreserve.gov", "banrep.gov.co", "ecb.europa.eu", "bankofengland.co.uk"];

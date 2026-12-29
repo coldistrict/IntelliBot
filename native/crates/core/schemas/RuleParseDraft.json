@@ -125,6 +125,19 @@
    "default": null,
    "title": "Deadline Utc"
   },
+  "starts_utc": {
+   "anyOf": [
+    {
+     "format": "date-time",
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Starts Utc"
+  },
   "timezone_text": {
    "anyOf": [
     {
@@ -199,6 +212,10 @@
   },
   "template_detected": {
    "$ref": "#/$defs/TemplateKey"
+  },
+  "search_query": {
+   "title": "Search Query",
+   "type": "string"
   }
  },
  "required": [

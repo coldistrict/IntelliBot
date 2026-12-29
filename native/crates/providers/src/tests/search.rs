@@ -14,7 +14,7 @@ fn a_search_asks_for_dates_and_reads_each_result() {
         let results = json!([
             result("https://www.wsj.com/a", json!("Tue, 11 Mar 2025 17:00:00 GMT")),
             result("https://www.reuters.com/world", json!("2025-03-11T17:00:00Z")),
-            result("https://home.treasury.gov/x", json!("2025-03-11")),
+            result("https://www.navy.mil./x", json!("2025-03-11")),
             result("https://www.cfr.org/x", json!("last week")),
             {"url": "https://example.com/empty", "content": ""},
             result("https://example.com/sixth", json!(null)),
@@ -35,8 +35,12 @@ fn a_search_asks_for_dates_and_reads_each_result() {
         ]
     );
     assert_eq!(found[0].metadata_json, json!({"score": 0.5, "favicon": null}));
-    let asked = &server.asked()[0];
+    let asked = &mut server.asked()[0];
     assert_eq!(asked.headers["authorization"], "Bearer dummy-key");
+    let left_out = asked.body.as_object_mut().unwrap().remove("exclude_domains").unwrap();
+    let left_out = left_out.as_array().unwrap();
+    assert!(left_out.contains(&json!("polymarket.com")) && left_out.contains(&json!("lines.com")));
+    assert!(left_out.len() <= 150, "Tavily takes no more");
     assert_eq!(
         asked.body,
         json!({
@@ -44,6 +48,17 @@ fn a_search_asks_for_dates_and_reads_each_result() {
             "include_answer": false, "search_depth": "advanced", "include_published_date": true,
         })
     );
+}
+
+#[test]
+fn news_from_everywhere_is_from_the_last_month() {
+    let server = Server::new(|_| (200, json!({"results": []})));
+    let client = Tavily::new(&server.settings(&[]), true);
+    for (domains, topic) in [(vec![], "news"), (vec![], "general"), (vec!["bls.gov".into()], "news")] {
+        client.search("q", 20, &domains, topic).unwrap();
+    }
+    let ranges: Vec<_> = server.asked().iter().map(|asked| asked.body["time_range"].clone()).collect();
+    assert_eq!(ranges, [json!("month"), json!(null), json!(null)]);
 }
 
 #[test]

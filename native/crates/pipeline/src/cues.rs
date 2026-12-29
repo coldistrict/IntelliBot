@@ -27,6 +27,12 @@ pub const STOPWORDS: &[&str] = &[
 ];
 pub const QUESTION_WORDS: &[&str] = &["can", "could", "did", "does", "is", "should", "will", "would"];
 pub const LEGAL_SEARCH_HINTS: &[&str] = &["lawsuit", "complaint", "injunction", "court", "judge"];
+/// Questions that the forecasters of US elections write about.
+pub const US_POLITICS: &[&str] =
+    &["congress", "democrat", "gop", "house", "midterm", "republican", "senate", "trump"];
+/// How Polymarket's rules begin. Sites that copy a market copy them too.
+pub const MARKET_RULES: &[&str] =
+    &["this market will resolve", "this market resolves", "market will resolve to"];
 pub const LOW_SIGNAL: &[&str] = &[
     "skip to main content",
     "official websites use .gov",
@@ -37,19 +43,8 @@ pub const LOW_SIGNAL: &[&str] = &[
 ];
 pub const SOCIAL_DOMAINS: &[&str] =
     &["facebook.com", "instagram.com", "tiktok.com", "x.com", "twitter.com", "youtube.com"];
-pub const TIMING: &[&str] = &[
-    "expected by",
-    "by the end of",
-    "early july",
-    "late june",
-    "next week",
-    "this week",
-    "in 30 days",
-    "on jan",
-    "on april",
-    "on june",
-    "on july",
-];
+pub const TIMING: &[&str] =
+    &["expected by", "by the end of", "early july", "late june", "next week", "this week", "in 30 days"];
 pub const PROCEDURAL: &[&str] = &[
     "oral argument",
     "oral arguments",

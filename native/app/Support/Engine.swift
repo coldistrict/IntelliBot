@@ -21,8 +21,8 @@ struct Engine: Sendable {
         init(_ continuation: CheckedContinuation<Value, any Error>) { self.continuation = continuation }
     }
 
-    static func open(environmentFile: String?, values: [String: String]) async throws -> Engine {
-        let config = try JSONEncoder().encode(Configuration(env_file: environmentFile, values: values))
+    static func open(settingsFile: String, values: [String: String]) async throws -> Engine {
+        let config = try JSONEncoder().encode(Configuration(settings_file: settingsFile, values: values))
         return try await withCheckedThrowingContinuation { continuation in
             let context = Unmanaged.passRetained(Waiting(continuation)).toOpaque()
             ib_open(String(decoding: config, as: UTF8.self), context) { context, engine, problem in
@@ -38,7 +38,7 @@ struct Engine: Sendable {
     }
 
     private struct Configuration: Encodable {
-        var env_file: String?
+        var settings_file: String
         var values: [String: String]
     }
 

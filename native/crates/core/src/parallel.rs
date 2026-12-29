@@ -5,13 +5,6 @@ use crate::db::lock;
 use crate::{Error, Result};
 
 pub const MAX_PARALLEL_MODEL_CALLS: usize = 6;
-static WORKERS: AtomicUsize = AtomicUsize::new(MAX_PARALLEL_MODEL_CALLS);
-
-/// Make every run repeatable. With several calls at once, timing decides which one meets a
-/// spending limit or finds another's saved reply.
-pub fn one_at_a_time() {
-    WORKERS.store(1, Ordering::Relaxed);
-}
 
 /// Apply `work` to every item and return the results in the original order.
 ///
@@ -22,7 +15,7 @@ pub fn map<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> Result<R> + Sync)
     let error: Mutex<Option<Error>> = Mutex::new(None);
     let results: Mutex<Vec<Option<R>>> = Mutex::new(items.iter().map(|_| None).collect());
     std::thread::scope(|scope| {
-        for _ in 0..items.len().min(WORKERS.load(Ordering::Relaxed)) {
+        for _ in 0..items.len().min(MAX_PARALLEL_MODEL_CALLS) {
             scope.spawn(|| {
                 while let Some((index, item)) = {
                     let index = next.fetch_add(1, Ordering::Relaxed);

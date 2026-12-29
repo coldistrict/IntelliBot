@@ -169,9 +169,17 @@ pub fn quality(
         }
     }
     let is_usable = |source: &Source| !is_excluded(&source) && source.source_kind != SourceKind::ManualInput;
+    let is_web = |source: &Source| {
+        matches!(source.source_kind, SourceKind::Official | SourceKind::News | SourceKind::PremiumNews)
+    };
     if !sources.iter().any(is_usable) {
         reasons.push(json!({"code": "no_usable_retrieval"}));
         quality = RunQuality::Invalid;
+    } else if !sources.iter().any(|source| is_usable(source) && is_web(source)) {
+        reasons.push(json!({"code": "no_independent_web_source"}));
+        if quality == RunQuality::Clean {
+            quality = RunQuality::Warning;
+        }
     }
     (quality, reasons)
 }

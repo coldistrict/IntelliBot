@@ -1,16 +1,6 @@
 import SwiftUI
 
 @main
-enum Launcher {
-    @MainActor static func main() {
-        guard CommandLine.arguments.contains("--copy-keys") else { return IntelliBotApp.main() }
-        let result = Keys.copyFromOldApp()
-        if !result.copied.isEmpty || result.problem == nil { print(Keys.summary(result.copied)) }
-        if let problem = result.problem { print(problem) }
-        exit(result.problem == nil ? 0 : 1)
-    }
-}
-
 struct IntelliBotApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 

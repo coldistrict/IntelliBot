@@ -28,26 +28,21 @@ private struct KeysPane: View {
     @State private var saved: [String: String] = [:]
     @State private var typed: [String: String] = [:]
     @State private var problem: String?
-    @State private var note: String?
     @State private var hasChanged = false
 
     var body: some View {
         Form {
             Section {
                 ForEach(Keys.names, id: \.name) { key in
-                    SecureField(key.title, text: Binding { typed[key.name] ?? "" } set: { typed[key.name] = $0 }, prompt: Text("Not in Keychain"))
+                    SecureField(key.title, text: Binding { typed[key.name] ?? "" } set: { typed[key.name] = $0 },
+                        prompt: Text(Keys.saved.hidden.contains(key.name) ? "Could not be read" : "Not in Keychain"))
                 }
             } footer: {
                 Text("Keys are kept in your Mac’s Keychain. An empty field uses the key from the settings file.")
                     .foregroundStyle(.secondary)
             }
             if let problem { Notice(text: problem) }
-            if let note { Text(note).foregroundStyle(.secondary) }
             HStack {
-                if Keys.oldFile != nil {
-                    Button("Copy Keys From the Old App", action: copy)
-                        .help("Saves the old app’s keys that are not in the Keychain yet")
-                }
                 Spacer()
                 Button("Revert") { typed = saved }.disabled(typed == saved)
                 Button("Save", action: save).keyboardShortcut(.defaultAction).disabled(typed == saved)
@@ -68,32 +63,22 @@ private struct KeysPane: View {
     }
 
     private func read() {
-        saved = Dictionary(uniqueKeysWithValues: Keys.names.map { ($0.name, Keys.read($0.name) ?? "") })
+        saved = Dictionary(uniqueKeysWithValues: Keys.names.map { ($0.name, Keys.saved.values[$0.name] ?? "") })
         typed = saved
-    }
-
-    private func copy() {
-        let result = Keys.copyFromOldApp()
-        (problem, note) = (result.problem, result.problem == nil ? Keys.summary(result.copied) : nil)
-        if !result.copied.isEmpty { hasChanged = true }
-        // Keep what was typed but not saved yet.
-        let edits = typed.filter { $0.value != saved[$0.key] }
-        read()
-        typed.merge(edits) { _, edit in edit }
+        problem = Keys.saved.problem
     }
 
     private func save() {
-        (problem, note) = (nil, nil)
-        for key in Keys.names {
-            let value = (typed[key.name] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard value != saved[key.name] else { continue }
-            if let reason = Keys.save(key.name, value) {
-                problem = "The \(key.title) key was not saved. \(reason)"
-            } else {
-                hasChanged = true
+        let changes = typed.mapValues { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { $0.value != saved[$0.key] }
+        if !changes.isEmpty {
+            if let reason = Keys.saved.save(changes) {
+                problem = "The change was not saved. \(reason)"
+                return
             }
+            hasChanged = true
         }
-        if problem == nil { read() }
+        read()
     }
 }
 

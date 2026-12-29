@@ -1,8 +1,9 @@
-//! Tests with a fake outside world. `evidence` and `estimates` need no database.
+//! Tests with a fake outside world. `evidence`, `estimates` and `search` need no database.
 
 mod estimates;
 mod evidence;
 mod runs;
+mod search;
 
 use std::sync::{Arc, Mutex};
 
@@ -17,6 +18,7 @@ use serde_json::{Value, json};
 
 use crate::questions::{detect_action, detect_template, entity_names, scoring_policy};
 use crate::retrieval::blank_source;
+use crate::text::domain;
 use crate::{Evidence, Processor, questions};
 
 type Answer = dyn Fn(&ModelCall) -> Result<Value> + Send + Sync;
@@ -86,11 +88,11 @@ struct FakeSearch {
 }
 
 impl SearchClient for FakeSearch {
-    fn search(&self, _: &str, _: usize, _: &[String], _: &str) -> Result<Vec<SearchSource>> {
+    fn search(&self, _: &str, limit: usize, _: &[String], _: &str) -> Result<Vec<SearchSource>> {
         if self.is_down {
             return Err(Error::provider("ReadTimeout", "timed out"));
         }
-        Ok(self.results.clone())
+        Ok(self.results.iter().take(limit).cloned().collect())
     }
 }
 
@@ -124,7 +126,7 @@ impl MarketSource for FakeMarkets {
 struct NoPages;
 
 impl PageReader for NoPages {
-    fn read(&self, _: &str) -> Option<String> {
+    fn read(&self, _: &str) -> Option<WebPage> {
         None
     }
 }

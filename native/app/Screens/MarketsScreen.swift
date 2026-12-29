@@ -153,7 +153,7 @@ struct MarketsScreen: View {
             TableColumn("") { row in
                 HStack(spacing: 8) {
                     SaveButton(market: row.market.bookmark).labelStyle(.iconOnly).buttonStyle(.borderless)
-                    Button(starting == row.id ? "Starting…" : row.market.isAnalyzed ? "Reanalyze" : "Analyze") { analyze(row.id) }
+                    Button(starting == row.id ? "Starting…" : row.market.isAnalyzed ? "Reanalyze" : "Analyze") { analyze(row.market) }
                         .controlSize(.small)
                         .help("Start an analysis. It uses your providers and may be charged.")
                         .disabled(starting != nil || !row.market.isActive)
@@ -214,10 +214,10 @@ struct MarketsScreen: View {
         }
     }
 
-    private func analyze(_ id: String) {
-        (starting, problem) = (id, nil)
+    private func analyze(_ market: Market) {
+        (starting, problem) = (market.id, nil)
         Task {
-            do { try await app.analyze(market: id) } catch { problem = error.localizedDescription }
+            do { try await app.analyze(market) } catch { problem = error.localizedDescription }
             starting = nil
         }
     }

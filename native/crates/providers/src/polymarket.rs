@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Datelike, TimeDelta, Utc};
 use ib_core::ports::{MarketRecord, MarketSource, PricePoint};
-use ib_core::{Error, Result, Settings, parallel, py};
+use ib_core::{Error, Result, Settings, matching, parallel, py};
 use serde_json::Value;
 
 use crate::http::{Http, path_part};
@@ -78,7 +78,10 @@ impl Polymarket {
                 .public_search(query, limit)
                 .filter(Value::is_object)
                 .ok_or_else(|| Error::MarketFeed("Polymarket search is temporarily unavailable.".into()))?;
-            return Ok(Page { items: search_records(&found, limit), next_cursor: None });
+            let mut items = search_records(&found);
+            matching::sort_by_words(query, &mut items);
+            items.truncate(limit);
+            return Ok(Page { items, next_cursor: None });
         }
 
         let order = match view {
@@ -235,7 +238,7 @@ impl MarketSource for Polymarket {
         }
         let event = self.fetch(&self.markets_url, &format!("/events/slug/{slug}"), &[]);
         let Some(event) = event.filter(Value::is_object) else { return Ok(None) };
-        let mut choices = search_records(&serde_json::json!({"events": [event]}), 2);
+        let mut choices = search_records(&serde_json::json!({"events": [event]}));
         if choices.len() > 1 {
             let text = "This event has several markets. Select one in Markets or use its ID.";
             return Err(Error::MarketSelection(text.into()));
@@ -247,7 +250,12 @@ impl MarketSource for Polymarket {
         if !self.enabled || claim.trim().is_empty() {
             return Ok(Vec::new());
         }
-        Ok(self.public_search(claim, limit).map(|found| search_records(&found, limit)).unwrap_or_default())
+        // The feed may know a whole sentence only by its small words, so ask for the others too.
+        let queries = [claim.to_string(), matching::keywords(claim)];
+        let found = parallel::map(&queries, |query| Ok(self.public_search(query, limit)))?;
+        let found = found.iter().flatten().flat_map(search_records).collect();
+        // One event can have a hundred markets, so take the best and not the first.
+        Ok(matching::rank(claim, found).into_iter().map(|(_, record)| record).take(limit).collect())
     }
 
     fn price_history(&self, token_id: &str, interval: &str) -> Result<Vec<PricePoint>> {
@@ -313,7 +321,7 @@ impl Records {
     }
 }
 
-fn search_records(found: &Value, limit: usize) -> Vec<MarketRecord> {
+fn search_records(found: &Value) -> Vec<MarketRecord> {
     let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
     let mut records = Records::default();
     for market in list(&found["markets"]).iter().filter(|market| is_binary(market)) {
@@ -324,7 +332,6 @@ fn search_records(found: &Value, limit: usize) -> Vec<MarketRecord> {
             records.add(record(market, Some(&event)));
         }
     }
-    records.items.truncate(limit);
     records.items
 }
 

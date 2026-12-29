@@ -6,6 +6,7 @@ use chrono::{DateTime, Utc};
 use ib_core::enums::*;
 use ib_core::progress::{self, public_failure_note, snapshot};
 use ib_core::rows::*;
+use ib_core::scoring::{role_name, strongest};
 use ib_core::{Result, Session, fields, py, social_trust};
 use serde_json::{Map, Value, json};
 
@@ -122,7 +123,9 @@ pub fn summaries(
         .iter()
         .map(|request| {
             let run = finished_run(request, runs.get(&request.id));
-            let title = request.market_id.and_then(|id| titles.get(&id)).map(String::as_str);
+            let saved = request.market_id.and_then(|id| titles.get(&id)).map(String::as_str);
+            // Until the run has saved its market, only the screen that started it knows the title.
+            let title = saved.or_else(|| request.input_payload["market_title"].as_str());
             let (reviews, journal, cost) =
                 run.and_then(|run| counts.get(&run.id)).copied().unwrap_or_default();
             summary(request, title, run, reviews, journal, cost)
@@ -229,7 +232,7 @@ fn display_summary(
         label.as_str().replace('_', " "),
         confidence.as_str().replace('_', " "),
     );
-    let best = |stance| factors.iter().find(|factor| factor.used_in_scoring && factor.stance == stance);
+    let best = |stance| strongest(factors, stance).into_iter().next();
     let why = |factor: &Factor, default: &str| {
         factor.rationale.clone().filter(|text| !text.is_empty()).unwrap_or_else(|| default.into())
     };
@@ -298,7 +301,7 @@ fn presentation(
         let weight = factor.used_in_scoring.then(|| signed_weight(factor));
         let mut notes: Vec<String> = Vec::new();
         notes.extend(source.and_then(|source| filled(&source.title).or_else(|| filled(&source.domain))));
-        notes.push(factor.evidence_role.as_str().replace('_', " "));
+        notes.push(role_name(factor).replace('_', " "));
         notes.extend(
             weight
                 .map(|weight| format!("signed weight {weight:+.4}"))
@@ -312,14 +315,13 @@ fn presentation(
                 .or_else(|| fact.map(|fact| fact.normalized_fact.clone()))
                 .unwrap_or_else(|| "Evidence item".into()),
             "note": notes.join(" · "),
-            "evidence_role": factor.evidence_role,
+            "evidence_role": role_name(factor),
             "source_title": source.and_then(|source| source.title.as_ref()),
             "signed_weight": weight,
         })
     };
-    let scored = |stance| -> Vec<Value> {
-        factors.iter().filter(|f| f.used_in_scoring && f.stance == stance).take(4).map(item).collect()
-    };
+    let scored =
+        |stance| -> Vec<Value> { strongest(factors, stance).into_iter().take(4).map(item).collect() };
     let context: Vec<Value> = factors.iter().filter(|f| !f.used_in_scoring).take(6).map(item).collect();
 
     let confidence = run.map(|run| run.confidence_label.as_str().replace('_', " ").to_lowercase());

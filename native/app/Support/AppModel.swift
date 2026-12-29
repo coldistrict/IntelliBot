@@ -58,13 +58,8 @@ final class AppModel {
     static let log = ProcessInfo.processInfo.environment["INTELLIBOT_LOG"].map(URL.init(fileURLWithPath:))
         ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Logs/IntelliBot-native.log")
 
-    /// The settings file: one kept for the app, or else the project's `.env`.
-    private static var environmentFile: String? {
-        if let path = ProcessInfo.processInfo.environment["INTELLIBOT_ENV_FILE"] { return path }
-        let own = URL.applicationSupportDirectory.appending(path: "IntelliBot/settings.env").path
-        if FileManager.default.fileExists(atPath: own) { return own }
-        return (Bundle.main.infoDictionary?["ProjectFolder"] as? String).map { $0 + "/.env" }
-    }
+    private static let settingsFile = ProcessInfo.processInfo.environment["INTELLIBOT_SETTINGS"]
+        ?? URL.applicationSupportDirectory.appending(path: "IntelliBot/settings.env").path
 
     private static let secondBackupKey = "secondBackupFolder"
 
@@ -84,8 +79,8 @@ final class AppModel {
     func start() async {
         phase = .starting
         do {
-            let values = Keys.all().merging(Self.backupFolders) { key, _ in key }
-            phase = .ready(try await Engine.open(environmentFile: Self.environmentFile, values: values))
+            let values = Keys.saved.values.merging(Self.backupFolders) { key, _ in key }
+            phase = .ready(try await Engine.open(settingsFile: Self.settingsFile, values: values))
         } catch {
             phase = .failed(error.localizedDescription)
         }
@@ -131,11 +126,12 @@ final class AppModel {
         guard let engine else { return }
         let queued: QueuedAnalysis = try await engine.call("analyses.create", parameters)
         open(.analysis(queued.request.id), in: destination)
-        await check()
+        // Not waited for: a list that changes while the report slides over it can stay as it was.
+        Task { await check() }
     }
 
-    func analyze(market id: String) async throws {
-        try await analyze(["polymarket_market_id": .text(id), "include_premium": false])
+    func analyze(_ market: Market) async throws {
+        try await analyze(["polymarket_market_id": .text(market.id), "market_title": .text(market.title), "include_premium": false])
     }
 
     func showMarkets(searching text: String = "", view: MarketBrowser.View = .trending) {

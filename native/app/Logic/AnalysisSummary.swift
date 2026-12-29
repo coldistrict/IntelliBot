@@ -9,6 +9,7 @@ struct AnalysisSummary: Decodable, Identifiable, Sendable, Hashable {
     var id: Int
     var inputType: Input
     var inputText: String
+    var marketId: Int?
     var marketTitle: String?
     var templateSelected: Template?
     var status: Status
@@ -29,7 +30,13 @@ struct AnalysisSummary: Decodable, Identifiable, Sendable, Hashable {
     var estimatedCostUsd: Double
     var marketMatchConfidence: String?
 
-    var title: String { marketTitle ?? inputText }
+    /// The question. Someone who gives a market's number or address learns it once the market is found.
+    var title: String {
+        if let marketTitle { return marketTitle }
+        if inputType == .claim { return inputText }
+        if isActive { return "Loading the market…" }
+        return inputType == .marketId ? "Market \(inputText)" : inputText
+    }
     var isActive: Bool { status == .queued || status == .running }
     var isInvalid: Bool { qualityState == .invalid }
 

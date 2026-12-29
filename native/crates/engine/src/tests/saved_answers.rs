@@ -1,4 +1,4 @@
-//! The answers of the Python app, saved before that app is removed.
+//! The answers of the earlier Python app, saved before it was removed.
 //!
 //! `saved/rows.jsonl` is a small database of invented analyses. `saved/answers.jsonl` holds
 //! what both apps answered from it at one moment. When an answer changes on purpose, run

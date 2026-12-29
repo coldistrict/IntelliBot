@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use ib_core::enums::*;
 use ib_core::rows::{FactClaim, Factor, Market, RuleParse, Source};
 use ib_core::scoring::{
-    MAX_SOCIAL_EVIDENCE, base_uncertainty, crowd_signal, is_social, logit, social_uncertainty,
+    MAX_SOCIAL_EVIDENCE, base_uncertainty, crowd_signal, is_social, logit, role_name, social_uncertainty,
 };
 use ib_core::{deadline, py};
 use serde_json::{Value, json};
@@ -65,7 +65,7 @@ pub fn build(rule: &RuleParse, data: &RunData, market: Option<&Market>) -> Value
                 "source_tier": source.map(|source| source.source_tier),
                 "stance": factor.stance,
                 "strength": factor.strength,
-                "evidence_role": factor.evidence_role,
+                "evidence_role": role_name(factor),
                 "used_in_scoring": factor.used_in_scoring,
                 "exclusion_reason": factor.exclusion_reason,
                 "directness": fact.map(|fact| fact.directness),

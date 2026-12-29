@@ -93,6 +93,7 @@ fn openai_schemas_are_strict_at_every_level() {
     assert_eq!(policy["additionalProperties"], false);
     assert_eq!(policy["required"], json!(["allowed_roles", "commentary_mode", "procedural_mode"]));
     assert_eq!(policy["properties"]["procedural_mode"]["const"], "uncertainty_only");
+    assert!(parse["required"].as_array().unwrap().contains(&json!("search_query")));
 }
 
 #[test]

@@ -1,7 +1,5 @@
 //! Which services have a key, and whether each service accepts it.
 
-use std::path::Path;
-
 use ib_core::Settings;
 use ib_core::settings::Secret;
 use serde_json::{Value, json};
@@ -14,8 +12,6 @@ pub fn status(settings: &Settings) -> Value {
         "grok_configured": settings.xai_api_key.is_some(),
         "search_configured": settings.tavily_api_key.is_some(),
         "fred_configured": settings.fred_api_key.is_some(),
-        "premium_session_available":
-            settings.premium_session_state_path.as_ref().is_some_and(|path| Path::new(path).is_file()),
     })
 }
 

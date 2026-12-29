@@ -204,6 +204,40 @@ fn a_new_analysis_is_saved_with_its_choices() {
 }
 
 #[test]
+fn a_new_analysis_shows_the_question_before_its_market_is_saved() {
+    let db = TestDb::new();
+    let analyses = analyses(&db, |_| {});
+    let titles = |id: &Value| {
+        let one = json!({"id": id});
+        let list = ask(&analyses, "analyses.list", json!({})).unwrap();
+        let item = list["items"].as_array().unwrap().iter().find(|item| item["id"] == *id).unwrap().clone();
+        let detail = ask(&analyses, "analyses.get", one.clone()).unwrap()["request"].clone();
+        let progress = ask(&analyses, "analyses.progress", one).unwrap()["request"].clone();
+        [item, detail, progress].map(|line| line["market_title"].clone())
+    };
+    let create = |input| ask(&analyses, "analyses.create", input).unwrap()["request"].clone();
+
+    let request = create(json!({"polymarket_market_id": "7745901", "market_title": " Will it rain? "}));
+    assert_eq!(request["market_title"], "Will it rain?");
+    assert_eq!(request["market_id"], Value::Null);
+    assert_eq!(titles(&request["id"]), ["Will it rain?"; 3]);
+    let typed = create(json!({"polymarket_market_id": "7745902"}));
+    assert_eq!(titles(&typed["id"]), [Value::Null, Value::Null, Value::Null]);
+
+    // The saved market knows better.
+    let mut s = db.database.session().unwrap();
+    s.execute(
+        "WITH market AS (INSERT INTO markets (polymarket_id, title, created_at, updated_at) \
+         VALUES ('7745901', 'Will it rain in May?', now(), now()) RETURNING id) \
+         UPDATE analysis_requests SET market_id = market.id FROM market WHERE input_text = '7745901'",
+        &[],
+    )
+    .unwrap();
+    s.commit().unwrap();
+    assert_eq!(titles(&request["id"]), ["Will it rain in May?"; 3]);
+}
+
+#[test]
 fn an_unusable_question_starts_nothing() {
     let db = TestDb::new();
     let analyses = analyses(&db, |_| panic!("nothing may start"));

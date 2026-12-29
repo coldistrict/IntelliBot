@@ -197,7 +197,9 @@ fn price_signal(before: f64, after: f64, newest: DateTime<Utc>) -> (PricedInRisk
 
 fn confidence(estimate: &Estimate, factors: &[Factor]) -> ConfidenceLabel {
     let width = estimate.high - estimate.low;
-    let directional = factors.iter().filter(|factor| scoring::factor_is_scored(factor)).count();
+    // Indications alone are no reason for confidence.
+    let is_proof = |factor: &&Factor| scoring::factor_is_scored(factor) && !scoring::is_indication(factor);
+    let directional = factors.iter().filter(is_proof).count();
     if width <= 0.18 && directional >= 2 {
         ConfidenceLabel::High
     } else if width <= 0.32 && directional >= 1 {
@@ -250,6 +252,16 @@ pub fn numeric_gate(found: &Findings, evidence: f64, crowd: f64) -> (bool, Optio
         let reason = "no directional source or crowd signal was strong enough to estimate";
         return (false, Some(reason.into()));
     }
+    let only_indications = !found
+        .factors
+        .iter()
+        .any(|factor| scoring::factor_is_scored(factor) && !scoring::is_indication(factor));
+    if only_indications && !has_crowd && prior(found.market).is_none() {
+        // They are weighted to correct a price. From 50% they would only lead to about 50%.
+        let reason =
+            "no fact settles the question, and without a market price there is no number to start from";
+        return (false, Some(reason.into()));
+    }
     if evidence.abs() < 0.02 {
         return (false, Some("net directional evidence is effectively balanced".into()));
     }
@@ -261,6 +273,9 @@ pub fn numeric_gate(found: &Findings, evidence: f64, crowd: f64) -> (bool, Optio
         .map(|(_, source)| (source.id, *source))
         .collect();
     let mut cautions = Vec::new();
+    if only_indications && !scored.is_empty() {
+        cautions.push("the scored facts make one side more likely but none settles the question");
+    }
     if scored.len() < 2 {
         cautions.push(if has_crowd {
             "estimate leans on broad X crowd flow because fewer than two scored source factors were available"

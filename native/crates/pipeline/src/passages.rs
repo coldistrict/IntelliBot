@@ -2,9 +2,8 @@
 
 use ib_core::enums::*;
 use ib_core::ledger::{self, Event};
-use ib_core::ports::PageReader;
 use ib_core::rows::{AnalysisRequest, AnalysisRun, Document, Passage, Source};
-use ib_core::{Result, progress, py};
+use ib_core::{Result, parallel, progress, py};
 use serde_json::json;
 
 use crate::text::{expand_lower, normalize, pattern, sentences, shared, squash, terms};
@@ -36,7 +35,11 @@ impl Run<'_> {
         self.save(request)?;
 
         let pages = self.processor.enable_remote_calls.then_some(&*self.processor.pages);
-        let texts: Vec<_> = evidence.iter().map(|item| document_text(&item.source, pages)).collect();
+        let texts = parallel::map(&evidence, |item| {
+            let read = || pages?.read(address(&item.source)?);
+            let text = item.page.clone().or_else(read).and_then(|page| page.text);
+            Ok(document_text(&item.source, text.as_deref()))
+        })?;
         self.db.with(|s| {
             for (item, (text, extractor)) in evidence.iter_mut().zip(texts) {
                 let source = &mut item.source;
@@ -104,23 +107,25 @@ pub fn contamination(text: &str) -> Option<&'static str> {
     MARKERS.iter().find(|(marker, _)| text.contains(marker)).map(|(_, reason)| *reason)
 }
 
+/// Where to read a source that is a web page.
+pub fn address(source: &Source) -> Option<&str> {
+    let is_page =
+        matches!(source.source_kind, SourceKind::Official | SourceKind::News | SourceKind::PremiumNews);
+    source.url.as_deref().filter(|url| is_page && !url.is_empty())
+}
+
 /// The text of the page, or the search excerpt when the page gives too little.
-pub fn document_text(source: &Source, pages: Option<&dyn PageReader>) -> (String, &'static str) {
+pub fn document_text(source: &Source, page: Option<&str>) -> (String, &'static str) {
     let fallback = normalize(&[
         source.metadata_json["raw_text"].as_str(),
         Some(&source.excerpt),
         source.title.as_deref(),
         source.url.as_deref(),
     ]);
-    let is_page =
-        matches!(source.source_kind, SourceKind::Official | SourceKind::News | SourceKind::PremiumNews);
-    let url = source.url.as_deref().filter(|url| is_page && !url.is_empty());
-    if let (Some(pages), Some(url)) = (pages, url) {
-        let text = normalize(&[pages.read(url).as_deref()]);
-        if py::len(&text) >= (py::len(&fallback) / 2).max(300) {
-            // The Python library that read pages before. Stored rows already use its name.
-            return (text, "trafilatura");
-        }
+    let text = normalize(&[page]);
+    if py::len(&text) >= (py::len(&fallback) / 2).max(300) {
+        // The Python library that read pages before. Stored rows already use its name.
+        return (text, "trafilatura");
     }
     (fallback, "excerpt_fallback")
 }

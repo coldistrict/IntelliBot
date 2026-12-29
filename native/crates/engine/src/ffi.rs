@@ -46,7 +46,7 @@ fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
 }
 
 /// Open the database and start the background work. `config` is
-/// `{"env_file": path or null, "values": {"NAME": "value"}}`, where `values` wins over the file.
+/// `{"settings_file": path, "values": {"NAME": "value"}}`, where `values` wins over the file.
 /// The answer comes later, on another thread. `engine` is null when opening failed.
 ///
 /// # Safety
@@ -70,7 +70,7 @@ pub unsafe extern "C" fn ib_open(
                 .flatten()
                 .filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_string())))
                 .collect();
-            let file = config["env_file"].as_str().map(PathBuf::from);
+            let file = config["settings_file"].as_str().map(PathBuf::from);
             let engine = Engine::open(Settings::load(&values, file.as_deref()))?;
             engine.start()?;
             Ok(Arc::new(engine))

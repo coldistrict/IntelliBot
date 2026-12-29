@@ -1,5 +1,6 @@
 //! Finds the Polymarket market of a question and saves its current prices.
 
+use chrono::{DateTime, Utc};
 use ib_core::enums::{ExecutionResultMode, InputType};
 use ib_core::ledger::{self, Event};
 use ib_core::ports::{MarketRecord, PricePoint};
@@ -37,14 +38,17 @@ pub fn prior(market: Option<&Market>) -> Option<f64> {
     Some(py::round((market.yes_bid? + market.yes_ask?) / 2.0, 4))
 }
 
+/// The market of a question and when it opened on Polymarket, if the feed says so.
+type Linked = (Option<Market>, Option<DateTime<Utc>>);
+
 impl Run<'_> {
-    pub fn resolve_market(&self, request: &mut AnalysisRequest) -> Result<Option<Market>> {
+    pub fn resolve_market(&self, request: &mut AnalysisRequest) -> Result<Linked> {
         let remote = self.processor.enable_remote_calls;
         if is_set(&request.input_payload["skip_market_lookup"]) {
             request.market_id = None;
             progress::skipped(request, "market_lookup", "Market linking was turned off.");
             self.save_with_market(request)?;
-            return Ok(None);
+            return Ok((None, None));
         }
         let linked = match request.market_id {
             Some(id) => self.db.with(|s| Market::find(s, id))?,
@@ -53,7 +57,7 @@ impl Run<'_> {
         if linked.is_some() && !remote {
             progress::skipped(request, "market_lookup", "Using the saved market in offline mode.");
             self.save(request)?;
-            return Ok(linked);
+            return Ok((linked, None));
         }
         progress::running(
             request,
@@ -92,7 +96,7 @@ impl Run<'_> {
                 "No confident match. Continuing without a market price.",
             );
             self.save(request)?;
-            return Ok(None);
+            return Ok((None, None));
         };
         let has_ended = record.expiry_at.is_some_and(|expiry| expiry <= py::now());
         if remote && (record.status.as_deref() != Some("active") || has_ended) {
@@ -101,6 +105,7 @@ impl Run<'_> {
             ));
         }
 
+        let opened = record.created_at;
         let prices = if remote { Some(self.read_prices(&record)?) } else { None };
         let market = self.db.with(|s| {
             let market = save_record(s, record)?;
@@ -112,7 +117,7 @@ impl Run<'_> {
         request.market_id = Some(market.id);
         progress::complete(request, "market_lookup", &format!("Loaded market context for {}.", market.title));
         self.save_with_market(request)?;
-        Ok(Some(market))
+        Ok((Some(market), opened))
     }
 
     fn save_with_market(&self, request: &AnalysisRequest) -> Result<()> {

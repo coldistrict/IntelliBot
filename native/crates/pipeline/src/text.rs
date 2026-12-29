@@ -10,6 +10,8 @@ use regex::{NoExpand, Regex};
 use crate::cues;
 
 const MAX_DOCUMENT_CHARS: usize = 18_000;
+/// The months and their short forms, for patterns.
+pub const MONTHS: &str = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
 
 /// A pattern whose `\s` also matches four old control characters, as in Python.
 pub fn regex(pattern: &str) -> Regex {
@@ -156,5 +158,6 @@ pub fn domain(url: Option<&str>) -> Option<String> {
     };
     let rest = url.split_once(':').filter(|(scheme, _)| is_scheme(scheme)).map_or(&*url, |(_, rest)| rest);
     let host = rest.strip_prefix("//")?.split(['/', '?', '#']).next()?;
-    Some(host.to_lowercase()).filter(|host| !host.is_empty())
+    // "www.bls.gov." is the same site as "www.bls.gov".
+    Some(host.trim_end_matches('.').to_lowercase()).filter(|host| !host.is_empty())
 }

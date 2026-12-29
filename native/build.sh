@@ -3,7 +3,6 @@
 # Needs Apple's command line tools and Rust (`brew install rustup`), not Xcode.
 set -euo pipefail
 cd "${0:A:h}"
-project=${PWD:h}
 path=(/opt/homebrew/opt/rustup/bin $HOME/.cargo/bin $path)
 app=build/IntelliBot.app
 if [[ ${1:-} == --debug ]]; then profile=debug cargo=() swift=(-Onone)
@@ -39,7 +38,7 @@ plist=$app/Contents/Info.plist
 plutil -create xml1 $plist
 for pair in CFBundleIdentifier=local.intellibot.native CFBundleName=IntelliBot CFBundleExecutable=IntelliBot \
   CFBundleIconFile=IntelliBot CFBundlePackageType=APPL CFBundleShortVersionString=0.2.0 CFBundleVersion=2 \
-  LSMinimumSystemVersion=$MACOSX_DEPLOYMENT_TARGET ProjectFolder=$project; do
+  LSMinimumSystemVersion=$MACOSX_DEPLOYMENT_TARGET; do
   plutil -insert ${pair%%=*} -string ${pair#*=} $plist
 done
 plutil -insert NSHighResolutionCapable -bool true $plist

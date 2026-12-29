@@ -39,7 +39,7 @@ struct BriefView: View {
                 }
                 if let match = report.request.marketMatchConfidence { Badge("Match: \(Format.words(match))") }
             }
-            Text(report.presentation.headline).font(.title.weight(.semibold)).textSelection(.enabled)
+            Text(report.request.title).font(.title.weight(.semibold)).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             Text(report.thesis).font(.title3).foregroundStyle(.secondary).textSelection(.enabled)
@@ -196,7 +196,7 @@ struct BriefView: View {
                     WebLink("Polymarket", market.url)
                 }
             } else {
-                Text("No linked market was used for this run.").foregroundStyle(.secondary)
+                Text(report.marketNote).foregroundStyle(.secondary)
             }
         }
     }

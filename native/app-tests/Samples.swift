@@ -54,7 +54,7 @@ enum Sample {
             "recommendation": ["recommendation_label": "lean_yes", "edge_yes": 0.01, "edge_no": -0.2],
             "market": ["polymarket_id": "558934", "title": "Will Spain win the cup?"],
             "presentation": [
-                "headline": "Will Spain win the cup?", "thesis": "Current read: YES 61.8%.",
+                "thesis": "Current read: YES 61.8%.",
                 "brief_sections": [
                     "what_it_means": "Meaning.", "why_yes": evidence, "why_no": evidence, "context": evidence, "caveats": "Caveats.",
                 ],
