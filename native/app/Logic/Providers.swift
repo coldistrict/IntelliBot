@@ -5,7 +5,6 @@ struct ProviderStatus: Decodable, Sendable {
     var grokConfigured: Bool
     var searchConfigured: Bool
     var fredConfigured: Bool
-    var premiumSessionAvailable: Bool
 
     struct Row: Identifiable {
         /// The name in the answer of a key check. The other services are not checked.
@@ -22,7 +21,6 @@ struct ProviderStatus: Decodable, Sendable {
             Row(provider: "grok", name: "Grok", purpose: "Evidence review and optional X search", isConfigured: grokConfigured),
             Row(provider: "search", name: "Tavily", purpose: "Web search and source discovery", isConfigured: searchConfigured),
             Row(name: "FRED", purpose: "Optional economic data", isConfigured: fredConfigured),
-            Row(name: "Premium session", purpose: "Optional publisher access", isConfigured: premiumSessionAvailable),
         ]
     }
 }
