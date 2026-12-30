@@ -205,6 +205,19 @@ fn link_candidates_are_ranked_with_their_lead_over_the_next() {
     assert_eq!(refused(&api, "markets.link_candidates", json!({"custom_claim": "Fed?"})), 422);
 }
 
+/// The app reads exactly these fields, see `showsWhichServicesHaveAKey` in `app-tests/OtherTests.swift`.
+#[test]
+fn the_provider_status_tells_which_keys_exist() {
+    let db = TestDb::new();
+    let settings = Server::new(|_| (404, json!({}))).settings(&[("FRED_API_KEY", "")]);
+    assert_eq!(
+        ask(&Api::new(settings, db.database.clone()), "providers.status", json!({})),
+        json!({
+            "openai_configured": true, "grok_configured": true, "search_configured": true, "fred_configured": false,
+        })
+    );
+}
+
 #[test]
 fn a_connection_check_returns_only_a_status_and_a_model() {
     let db = TestDb::new();

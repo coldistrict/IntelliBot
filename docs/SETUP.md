@@ -42,7 +42,7 @@ To look around first, `make demo` opens the app with invented markets and model 
    make install
    ```
 
-5. **Keys.** Open IntelliBot, choose **IntelliBot > Settings**, enter your keys and use **Quit and Reopen**. **Check Keys** tests them without a charge. Browsing markets needs no key.
+5. **Keys.** Open IntelliBot, choose **IntelliBot > Settings**, enter your keys and use **Quit and Reopen**. **Check Keys** under **Providers** tests them without a charge. Browsing markets needs no key.
 
 ### Updates
 

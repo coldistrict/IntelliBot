@@ -141,6 +141,15 @@ import Testing
         ])
     }
 
+    /// The same fields are in the test of the answer in `crates/providers/src/tests/api.rs`.
+    @Test func showsWhichServicesHaveAKey() throws {
+        let status: ProviderStatus = try Sample.read([
+            "openai_configured": true, "grok_configured": true, "search_configured": true, "fred_configured": false,
+        ])
+        #expect(status.rows.map(\.name) == ["OpenAI", "Grok", "Tavily", "FRED"])
+        #expect(status.rows.map(\.isConfigured) == [true, true, true, false])
+    }
+
     @Test func tellsAnEstimateFromABalance() throws {
         #expect(try item("openai", "available", "estimated").headline == ("Estimated remaining", "$40.00"))
         #expect(try item("openai", "available", "usage_only").headline == ("Spent this month", "$10.00"))
